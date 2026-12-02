@@ -9,7 +9,7 @@ const cara='55555555-5555-4555-8555-555555555555';
 const others=Array.from({length:8},(_,i)=>`4444444${i}-4444-4444-8444-444444444444`);
 const user={id:me,email:'reader@example.test',aud:'authenticated',role:'authenticated',app_metadata:{provider:'google'},user_metadata:{},created_at:'2026-01-01T00:00:00Z'};
 const session={user,access_token:'test-access-token',refresh_token:'test-refresh-token',token_type:'bearer',expires_in:3600,expires_at:Math.floor(Date.now()/1000)+3600};
-const second={id:'lib-2',title:'Tensor Compilers for Sparse Workloads',url:'https://arxiv.org/abs/2301.00001',authors:'Reader One',year:'2024',venue:'PLDI',status:'To read',groups:['Compilers'],takeaway:'',notes:'',ratings:{},abstract:'',methods:'',findings:'',limitations:'',nextSteps:'',addedAt:'2026-02-01'};
+const second={id:'lib-2',title:'Tensor Compilers for Sparse Workloads',url:'https://arxiv.org/abs/2301.00001',authors:'Reader One',year:'2024',venue:'PLDI',status:'To read',groups:['Compilers'],takeaway:'Compilers that cut memory traffic and bandwidth for sparse training workloads.',notes:'',ratings:{},abstract:'',methods:'',findings:'',limitations:'',nextSteps:'',addedAt:'2026-02-01'};
 const mine={id:'lib-1',title:'Efficient Memory Systems for Training',url:'https://doi.org/10.1145/3000001',authors:'Reader One',year:'2025',venue:'ISCA',status:'Read',groups:['Memory'],takeaway:'My takeaway.',notes:'PRIVATE NOTE',ratings:{Memory:5},file:{id:`${'11111111-1111-4111-8111-111111111111'}/annotated.pdf`,name:'annotated.pdf',local:false},abstract:'',methods:'',findings:'',limitations:'',nextSteps:'',addedAt:'2026-01-01'};
 const profiles=[{id:me,email:'reader@example.test',display_name:'Reader One',avatar_url:'',handle:'reader_0001'},{id:ada,email:'ada@example.test',display_name:'Ada Lovelace',avatar_url:'',handle:'ada_lovelace'},{id:bob,email:'bob@example.test',display_name:'Bob Byte',avatar_url:'',handle:'bob_byte'},{id:cara,email:'cara@example.test',display_name:'Cara Cache',avatar_url:'',handle:'cara_c'},...others.map((id,i)=>({id,email:`u${i}@example.test`,display_name:`Reader ${i+2}`,avatar_url:''}))];
 const snap=(p,extra={})=>({title:p.title,authors:p.authors||'',year:p.year||'',venue:p.venue||'',url:p.url||'',status:p.status||'To read',takeaway:'',methods:'',findings:'',limitations:'',nextSteps:'',abstract:'',topics:[],...extra});
@@ -209,13 +209,21 @@ test('the + button shares library papers, or a new paper, into the open group',a
  await page.screenshot({path:'test-results/groups-split.png'});
  await page.getByRole('button',{name:'Add papers to Memory club'}).click();
  const dialog=page.getByRole('dialog',{name:'Add papers to Memory club'});
- await expect(dialog.getByRole('button',{name:'Unshare Efficient Memory Systems for Training'})).toBeVisible();
- await dialog.getByLabel('Search your library').fill('sparse');
+ // Same picker as projects: already-shared papers are greyed out; sharing choices collapse to one line.
+ await expect(dialog.getByRole('checkbox',{name:/Efficient Memory Systems for Training/})).toBeDisabled();
+ await expect(dialog.getByRole('checkbox',{name:/Efficient Memory Systems for Training/})).toBeChecked();
+ await expect(dialog.getByText('Sharing with each paper:')).toContainText('summary + PDF, notes, ratings');
+ await expect(dialog).toContainText('use Unshare on its tile');
+ await dialog.getByLabel('Search your library').fill('spar work');
  await expect(dialog.getByRole('listitem')).toHaveCount(1);
- await dialog.getByRole('button',{name:'Share Tensor Compilers for Sparse Workloads'}).click();
+ await dialog.getByRole('checkbox',{name:/Tensor Compilers for Sparse Workloads/}).check();
+ await page.screenshot({path:'test-results/group-picker.png'});
+ await dialog.getByRole('button',{name:'Add 1 paper'}).click();
  await expect.poll(()=>calls.length).toBe(1);
+ await expect(dialog).toHaveCount(0);
  expect(calls[0]).toMatchObject({target:'g1',library_paper_id:'lib-2',keys:['arxiv:2301.00001','title:tensor compilers for sparse workloads']});
- await dialog.getByRole('button',{name:'New paper'}).click();
+ await page.getByRole('button',{name:'Add papers to Memory club'}).click();
+ await page.getByRole('dialog',{name:'Add papers to Memory club'}).getByRole('button',{name:'New paper'}).click();
  await page.getByLabel('Paper title').fill('A Brand New Paper on Memory Disaggregation');
  await page.getByRole('button',{name:'Add paper',exact:true}).click();
  await expect(page.getByRole('status')).toContainText('added to your library and shared with the group');
@@ -413,4 +421,21 @@ test('admins rename a group from Group info',async({page})=>{
  await page.getByRole('tab',{name:/Ada's circle/}).click();
  await page.getByRole('button',{name:'Group info',exact:true}).click();
  await expect(page.getByRole('dialog',{name:"Ada's circle"}).getByRole('button',{name:'Rename group'})).toHaveCount(0);
+});
+test('groups suggest library papers to share by abstract similarity',async({page})=>{
+ await mock(page,[]);
+ await page.goto('/');
+ await page.getByRole('button',{name:'Groups',exact:true}).click();
+ const ideas=page.locator('.group-suggest li');
+ await expect(ideas).toHaveCount(1);
+ await expect(ideas.first()).toContainText('Tensor Compilers for Sparse Workloads');
+ await expect(ideas.first()).toContainText('% match');
+ // "Share…" opens the usual share pop-up with its checklist.
+ await ideas.first().getByRole('button',{name:'Share Tensor Compilers for Sparse Workloads…'}).click();
+ const dialog=page.getByRole('dialog',{name:'Share with a group'});
+ await expect(dialog.getByRole('checkbox',{name:/Personal notes/})).toBeChecked();
+ await dialog.getByRole('button',{name:'Done'}).click();
+ // The + pop-up sorts by similarity and shows the match.
+ await page.getByRole('button',{name:'Add papers to Memory club'}).click();
+ await expect(page.getByRole('dialog',{name:'Add papers to Memory club'}).locator('.picker-row').filter({hasText:'Tensor Compilers'}).locator('.match-tag')).toContainText('% match');
 });

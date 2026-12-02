@@ -133,9 +133,9 @@ test('a paper several members added shows one row; pick a person to read their v
  await page.getByRole('button',{name:'Add papers',exact:true}).click();
  const pick=page.getByRole('dialog',{name:'Add papers to this project'});
  // The sharing choices are collapsed to one line; open it to change them.
- await expect(pick.getByText('Sharing with your version:')).toContainText('summary + PDF, notes, ratings');
+ await expect(pick.getByText('Sharing with each paper:')).toContainText('summary + PDF, notes, ratings');
  await expect(pick.getByRole('checkbox',{name:/Annotated PDF/})).toBeHidden();
- await pick.getByText('Sharing with your version:').click();
+ await pick.getByText('Sharing with each paper:').click();
  await expect(pick.getByRole('checkbox',{name:/Annotated PDF/})).toBeChecked();
  await expect(pick.getByRole('checkbox',{name:/Personal notes/})).toBeChecked();
  await expect(pick.getByRole('checkbox',{name:/Attention Is All You Need/})).toBeChecked();

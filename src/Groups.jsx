@@ -1,9 +1,11 @@
-import React, {useCallback, useEffect, useRef, useState} from 'react';
+import React, {useCallback, useEffect, useMemo, useRef, useState} from 'react';
 import {Users, UserPlus, Check, X, Plus, Trash2, LogOut, Share2, ArrowUpRight, RefreshCw, BookOpen, Clock, Crown, Info, Mail, Search, FilePlus, FileText, NotebookPen, Star, ShieldCheck, ShieldPlus, ShieldMinus} from 'lucide-react';
 import {Modal, Points, RenameField} from './ui';
 import {MeetingSummary, MeetingEditor} from './Meeting';
 import {nextMeeting, describeMeeting} from './meeting-core';
+import {suggestLike, tileDocs, percent} from './similarity';
 import {pdfUrl} from './storage';
+import {PaperPicker} from './PaperPicker';
 import {inviteEmail, inviteWhat} from '../supabase/functions/_shared/invite-email.js';
 import {safeUrl, shortAuthors} from './research';
 import {loadSocial, renameGroup, setGroupMeeting, setMemberRole, setHandle, syncProfile, requestFriend, respondFriend, removeFriend, cancelRequest, createInvite, cancelInvite, listInvites, emailInvite, inviteLink, createGroup, deleteGroup, addMember, removeMember, loadShares, sharesOf, sharePaper, unshare, GROUPS_SETUP} from './social';
@@ -106,7 +108,7 @@ export function GroupsPage({user,library,onAddPaper,onNewPaper,onLogin,onFriends
  const c=useCircle(user);
  const {social,me,busy,act,profile,friends}=c;
  const [active,setActive]=useState(null),[loaded,setLoaded]=useState({group:null,rows:[]}),[sharesLoading,setSharesLoading]=useState(false);
- const [groupName,setGroupName]=useState(''),[viewing,setViewing]=useState(null),[picking,setPicking]=useState(false);
+ const [groupName,setGroupName]=useState(''),[viewing,setViewing]=useState(null),[picking,setPicking]=useState(false),[sharing,setSharing]=useState(null);
  const shareRequest=useRef(0);
  useEffect(()=>{if(openGroup?.id)setActive(openGroup.id);},[openGroup]);
  const group=social.groups.find(g=>g.id===active)||null;
@@ -127,6 +129,12 @@ export function GroupsPage({user,library,onAddPaper,onNewPaper,onLogin,onFriends
  if(c.gate)return <Gate gate={c.gate} onLogin={onLogin}/>;
  const tiles=buildTiles(shares,me);
  const name=id=>displayName(profile(id));
+ // Papers in my library that resemble what this group has shared (abstract similarity, in the browser).
+ const groupDocs=tileDocs(tiles);
+ const inGroup=new Set(shares.flatMap(r=>r.paper_keys||[]));
+ const candidates=library.filter(p=>!p.sample&&shareKeys(p).length&&!shareKeys(p).some(k=>inGroup.has(k)));
+ const ideas=suggestLike(groupDocs,candidates,3);
+ const similar=new Map(suggestLike(groupDocs,library.filter(p=>!p.sample),Infinity).map(x=>[x.paper.id,x.score]));
  return <div className="groups-split">
   <aside className="group-list goal-panel" aria-label="Your groups">
    <div className="panel-title"><span><Users size={15}/>groups [{social.groups.length}]</span><button className="icon-button" aria-label="Refresh groups" onClick={()=>act(async()=>{await reloadShares();})}><RefreshCw size={15}/></button></div>
@@ -150,6 +158,7 @@ export function GroupsPage({user,library,onAddPaper,onNewPaper,onLogin,onFriends
      <button className="member-stack" aria-label={`${members.length} members: open group info`} onClick={()=>setPicking('info')}><span className="stacked">{members.slice(0,6).map(id=><Avatar key={id} profile={profile(id)} size={26}/>)}</span>{members.length>6&&<small>+{members.length-6}</small>}<small>{members.map(id=>id===me?'you':name(id)).slice(0,3).join(', ')}{members.length>3?` and ${members.length-3} more`:''}</small></button>
      <MeetingSummary item={{id:group.id,name:group.name}} meeting={group.meeting} canEdit={admin} onEdit={()=>setPicking('meeting')}/>
     </div>
+    {ideas.length>0&&<div className="goal-suggest group-suggest"><div className="tiles-label">suggested to share · similar to this group's papers</div><ul>{ideas.map(x=><li key={x.paper.id}><span className="goal-suggest-title"><strong>{x.paper.title}</strong><small><b>{percent(x.score)}</b> match{x.shared.length?` · ${x.shared.join(', ')}`:''}</small></span><button disabled={busy} aria-label={`Share ${x.paper.title}…`} onClick={()=>setSharing(x.paper)}><Share2 size={14}/>Share…</button></li>)}</ul></div>}
     <div className="section-heading"><h2>shared papers <span>[{tiles.length}]</span></h2>{sharesLoading&&<span className="subtle">loading…</span>}</div>
     {tiles.length?<div className="paper-grid shared-grid">{tiles.map(t=><SharedTile key={t.id} tile={t} me={me} profile={profile} library={library} busy={busy} onView={setViewing} onAdd={onAddPaper} onUnshare={v=>c.setConfirm({title:'Unshare this paper?',body:`Remove your version of “${v.paper?.title}” from “${group.name}”? Members lose access to your notes and PDF for it. Your own library is not affected.`,label:'Unshare',run:async()=>{await unshare(v.group_id,me,v.tile_id);await reloadShares();return 'Removed your copy from the group.';}})} onTakeDown={admin?v=>c.setConfirm({title:'Take down this version?',body:`Remove ${name(v.user_id)}'s version of “${v.paper?.title}” from “${group.name}”? Their own library is not affected.`,label:'Take down',run:()=>unshare(v.group_id,v.user_id,v.tile_id).then(reloadShares)}):null}/>)}</div>
      :!sharesLoading&&<div className="empty"><BookOpen/><h3>Nothing shared yet</h3><p>Open a paper in your library and choose “Share with a group”.</p></div>}
@@ -178,32 +187,16 @@ export function GroupsPage({user,library,onAddPaper,onNewPaper,onLogin,onFriends
   {picking==='meeting'&&group&&<MeetingEditor title={`Meeting time for ${group.name}`} meeting={group.meeting} onClose={()=>setPicking(false)} onSave={async m=>{await setGroupMeeting(group.id,m);await c.refresh();onMeetingsChanged?.();}}/>}
   {picking==='invite'&&group&&<InviteDialog kind="group" target={group.id} targetName={group.name} inviterName={displayName(profile(me))} onClose={()=>{setPicking('info');c.refresh();}}/>}
   {picking==='people'&&group&&<FriendPicker title={`Add people to ${group.name}`} what="group" friends={friends} members={members} profile={profile} onClose={()=>setPicking(false)} onAdd={async id=>{await addMember(group.id,id);await c.refresh();}}/>}
-  {picking===true&&group&&<AddPapersDialog group={group} library={library} shares={shares} me={me} onChanged={reloadShares} onNew={()=>{setPicking(false);onNewPaper(group.id);}} onClose={()=>setPicking(false)}/>}
+  {sharing&&<ShareDialog paper={sharing} user={user} onClose={()=>{setSharing(null);reloadShares();}}/>}
+  {picking===true&&group&&<PaperPicker title={`Add papers to ${group.name}`} papers={library} already={new Set(library.filter(p=>shares.some(r=>r.user_id===me&&r.paper_id===String(p.id))).map(p=>p.id))} alreadyLabel="in group" sharing requireKeys hideSamples similar={similar} similarLabel="Abstract similarity to this group's papers" busy={busy}
+   removeHint="To take a paper out, use Unshare on its tile." extra={<button className="primary" onClick={()=>{setPicking(false);onNewPaper(group.id);}}><FilePlus size={15}/>New paper</button>}
+   onClose={()=>setPicking(false)} onAdd={async(chosen,include)=>{const failed=[];for(const p of chosen){try{await sharePaper(group.id,p,include);}catch(e){failed.push(`${p.title}: ${e.message}`);}}await reloadShares();if(failed.length)throw new Error(failed.join(' '));}}/>}
   {viewing&&<VersionModal version={viewing} profile={profile(viewing.user_id)} mine={viewing.user_id===me} onClose={()=>setViewing(null)}/>}
   <ConfirmDialog c={c}/>
  </div>;
 }
 
 /** Share papers from my library into one group, or add a new paper and share it. */
-function AddPapersDialog({group,library,shares,me,onChanged,onNew,onClose}){
- const [query,setQuery]=useState(''),[busyId,setBusyId]=useState(''),[error,setError]=useState(''),[include,setInclude]=useState({...SHARE_ALL});
- const mine=new Map(shares.filter(s=>s.user_id===me).map(s=>[s.paper_id,s]));
- const q=query.trim().toLowerCase();
- const papers=library.filter(p=>!p.sample&&(!q||[p.title,p.authors,p.venue,...(p.groups||[])].join(' ').toLowerCase().includes(q)))
-  .sort((a,b)=>mine.has(String(b.id))-mine.has(String(a.id))||String(b.addedAt).localeCompare(String(a.addedAt)));
- const [confirming,setConfirming]=useState(null);
- async function toggle(p,confirmed=false){const row=mine.get(String(p.id));if(row&&!confirmed){setConfirming(p);return;}setBusyId(p.id);setError('');try{if(row)await unshare(group.id,me,row.tile_id);else await sharePaper(group.id,p,include);await onChanged();}catch(e){setError(e.message);}finally{setBusyId('');}}
- return <Modal title={`Add papers to ${group.name}`} wide onClose={onClose}><div className="modal-body">
-  <div className="picker-top"><label className="search"><Search size={16}/><input aria-label="Search your library" placeholder="search your library…" value={query} onChange={e=>setQuery(e.target.value)} autoFocus/></label><button className="primary" onClick={onNew}><FilePlus size={15}/>New paper</button></div>
-  <ShareOptions value={include} onChange={setInclude} note="Applies to papers you share below. The summary is always shared. Papers without an uploaded PDF share the rest."/>
-  {error&&<div className="alert error" role="alert">{error}</div>}
-  {papers.length?<ul className="share-list">{papers.map(p=>{const row=mine.get(String(p.id)),ok=shareKeys(p).length>0;return <li key={p.id}><span><strong>{p.title||'Untitled'}</strong><small>{[p.venue,p.year,p.status,row&&`shared ${includeText(includeOf({include:row.paper?.include}))}`,!row&&!sharablePdf(p)&&'no PDF'].filter(Boolean).join(' · ')}{!ok&&' · add a DOI, arXiv link, or longer title to share'}</small></span>
-   <button className={row?'':'primary'} disabled={!!busyId||!ok} aria-label={`${row?'Unshare':'Share'} ${p.title}`} onClick={()=>toggle(p)}>{busyId===p.id?'Saving…':row?<><Check size={14}/>Shared</>:<><Share2 size={14}/>Share</>}</button></li>;})}</ul>
-  :<p className="muted">{library.some(p=>!p.sample)?'No papers match.':'Your library has no papers yet.'} Use “New paper” to add one and share it here.</p>}
-  {confirming&&<ConfirmUnshare what={confirming.title} where={group.name} onCancel={()=>setConfirming(null)} onConfirm={()=>{const p=confirming;setConfirming(null);toggle(p,true);}}/>}
-  <div className="modal-actions"><button onClick={onClose}>Done</button></div>
- </div></Modal>;
-}
 
 /** One paper in a group. Each circle is one person's version; pick a circle to read theirs. */
 function SharedTile({tile,me,profile,library,busy,onView,onAdd,onUnshare,onTakeDown}){

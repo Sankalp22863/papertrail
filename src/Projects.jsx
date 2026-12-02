@@ -8,6 +8,7 @@ import {loadSocial, removeProjectTile, loadProjectShares, shareToProject, unshar
 import {friendLists, displayName, buildTiles, SHARE_ALL, MAX_SHARERS} from './social-core';
 import {Avatar, FriendPicker, InviteDialog, PaperVersionsModal, ShareOptions} from './Groups';
 import {MeetingSummary, MeetingEditor} from './Meeting';
+import {PaperPicker} from './PaperPicker';
 import {nextMeeting, describeMeeting} from './meeting-core';
 
 const ICONS = {slides: Presentation, doc: FileText, sheet: Sheet, drive: HardDrive, overleaf: FileCode, github: Github, colab: NotebookPen, paper: BookOpen, link: LinkIcon};
@@ -340,25 +341,14 @@ function EditProjectModal({project, busy, onClose, onSave}) {
   </form></Modal>;
 }
 
-/** Add papers from my library. Papers already in the project are greyed out; removing happens from the ⋯ menu on the project's list. */
+/** Add papers to a project, with the same picker as groups. */
 function LinkPapersModal({project, papers, mine = [], busy, onClose, onSave}) {
   const already = new Set(Array.isArray(project.paperRefs) || project.shared
     ? [...mine.map(r => papers.find(p => String(p.id) === r.paper_id)?.id), ...(project.paperRefs || []).map(r => findInLibrary(r, papers)?.id)].filter(Boolean)
     : project.paperIds || []);
-  const [adding, setAdding] = useState(() => new Set()), [query, setQuery] = useState(''), [include, setInclude] = useState({...SHARE_ALL});
-  const shown = papers.filter(p => paperMatches(p, query)).sort((a, b) => already.has(a.id) - already.has(b.id));
-  const toggle = id => setAdding(prev => { const next = new Set(prev); next.has(id) ? next.delete(id) : next.add(id); return next; });
-  const sharing = [include.pdf && 'PDF', include.notes && 'notes', include.ratings && 'ratings'].filter(Boolean);
-  return <Modal title="Add papers to this project" wide onClose={() => { if (!busy) onClose(); }}><div className="modal-body">
-    {project.shared && <details className="share-collapsed"><summary>Sharing with your version: <b>{sharing.length ? `summary + ${sharing.join(', ')}` : 'summary only'}</b></summary>
-      <ShareOptions value={include} onChange={setInclude} note={`Members see your version of each paper you add: the summary always, plus what's ticked. Up to ${MAX_SHARERS} people can add the same paper.`}/></details>}
-    <label className="search picker-search"><Search size={16}/><input aria-label="Search your library" placeholder="search title, authors, venue, topic… (partial words work)" value={query} onChange={e => setQuery(e.target.value)} autoFocus/></label>
-    <ul className="paper-checklist">{shown.map(p => { const inside = already.has(p.id), on = adding.has(p.id); return <li key={p.id}><label className={inside ? 'picker-row in-project' : on ? 'picker-row on' : 'picker-row'}>
-      <input type="checkbox" checked={inside || on} disabled={inside} onChange={() => toggle(p.id)}/><span><strong>{p.title}</strong><small>{[p.venue, p.year, p.status].filter(Boolean).join(' · ')}{inside ? ' · in project' : ''}</small></span></label></li>; })}
-      {!shown.length && <li className="muted">No papers match “{query}”.</li>}</ul>
-    <p className="muted small">To take a paper out, use the ⋯ menu on it in the project's paper list.</p>
-    <div className="modal-actions"><button onClick={onClose}>Cancel</button><button className="primary" disabled={busy || !adding.size} onClick={() => onSave([...adding], include)}>{adding.size ? `Add ${adding.size} ${adding.size === 1 ? 'paper' : 'papers'}` : 'Add papers'}</button></div>
-  </div></Modal>;
+  return <PaperPicker title="Add papers to this project" papers={papers} already={already} alreadyLabel="in project" sharing={!!project.shared} requireKeys={!!project.shared} hideSamples={!!project.shared} busy={busy}
+    removeHint="To take a paper out, use the ⋯ menu on it in the project's paper list." onClose={onClose}
+    onAdd={async (chosen, include) => { await onSave(chosen.map(p => p.id), include); }}/>;
 }
 
 /** A small "⋯" menu with actions for one row. */

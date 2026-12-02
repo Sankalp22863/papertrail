@@ -56,8 +56,51 @@ test('invalid PDF is rejected without creating a paper',async({page})=>{
 test('mobile navigation, empty filters, and local account messaging',async({page})=>{
  await page.setViewportSize({width:390,height:844});await page.goto('/');await expect(page.locator('.paper-card')).toHaveCount(6);expect(await page.evaluate(()=>document.documentElement.scrollWidth<=window.innerWidth)).toBe(true);await page.getByRole('textbox',{name:'Search library'}).fill('no matches anywhere');await expect(page.getByText('No papers match these filters')).toBeVisible();await page.getByRole('button',{name:'Reset filters'}).click();await expect(page.locator('.paper-card')).toHaveCount(6);await page.getByRole('button',{name:'Log in',exact:true}).click();await expect(page.getByText('Login and signup require a connected Supabase project.')).toBeVisible();await page.getByRole('button',{name:'Continue locally'}).click();await page.getByRole('button',{name:'Toggle navigation'}).click();await page.getByRole('button',{name:'Settings & imports'}).click();await expect(page.getByRole('heading',{name:'Notability imports'})).toBeVisible();
 });
-test('discovery can add results and handle service errors',async({page})=>{
- await page.route('https://api.crossref.org/**',route=>route.fulfill({json:{message:{items:[{DOI:'10.1234/example',title:['Compiler-aware memory planning'],author:[{given:'A',family:'Researcher'}],published:{'date-parts':[[2024]]},'container-title':['Test venue'],URL:'https://doi.org/10.1234/example'}]}}}));await page.goto('/');await page.getByRole('button',{name:'Discover',exact:true}).click();await page.getByRole('button',{name:'Find published papers'}).click();await expect(page.getByRole('heading',{name:'Compiler-aware memory planning'})).toBeVisible();await page.getByRole('button',{name:'Add to reading list'}).click();await expect(page.getByLabel('Paper title')).toHaveValue('Compiler-aware memory planning');await page.getByRole('button',{name:'Cancel',exact:true}).click();await page.route('https://api.crossref.org/**',route=>route.fulfill({status:503,body:'Unavailable'}));await page.getByRole('button',{name:'Find published papers'}).click();await expect(page.getByRole('alert')).toContainText('Paper search is unavailable');
+test('discovery: OpenAlex results ranked by abstract similarity, citations, references, and fallbacks',async({page})=>{
+ const W=(id,title,abstract,extra={})=>({id:`https://openalex.org/${id}`,display_name:title,publication_year:2024,cited_by_count:extra.cites||0,doi:extra.doi||`https://doi.org/10.9999/${id}`,authorships:[{author:{display_name:'A. Researcher'}}],primary_location:{source:{display_name:'Test venue'}},abstract_inverted_index:Object.fromEntries(abstract.split(' ').map((w,i)=>[w,[i]]))});
+ const asked=[];let openalexDown=false,crossrefDown=false;
+ await page.route('https://api.openalex.org/**',route=>{const url=decodeURIComponent(route.request().url());asked.push(url);
+  if(openalexDown)return route.fulfill({status:503,body:'down'});
+  if(url.includes('/works/doi:'))return route.fulfill({json:W('W1','Attention Is All You Need','The Transformer relies on attention')});
+  if(url.includes('filter=cites:W1'))return route.fulfill({json:{meta:{count:1234},results:[W('W7','A paper citing transformers','Building on attention we scale transformer models',{cites:50})]}});
+  if(url.includes('filter=cited_by:W1'))return route.fulfill({json:{meta:{count:2},results:[W('W8','Neural machine translation by jointly learning to align','Attention for alignment in translation')]}});
+  return route.fulfill({json:{results:[
+   W('W2','Compiler-aware memory planning','Compilers plan memory buffers for tensor programs',{cites:900}),
+   W('W3','Linear attention transformers','Attention in transformers with linear cost for long sequences of tokens',{cites:3}),
+   W('W4','FlashAttention: Fast and Memory-Efficient Exact Attention with IO-Awareness','IO aware attention',{doi:'https://doi.org/10.48550/arxiv.2205.14135'}),
+  ]}});});
+ await page.route('https://api.crossref.org/**',route=>crossrefDown?route.fulfill({status:503,body:'Unavailable'}):route.fulfill({json:{message:{items:[{DOI:'10.1234/example',title:['Crossref fallback result'],author:[{given:'A',family:'Researcher'}],published:{'date-parts':[[2024]]},'container-title':['Test venue']}]}}}));
+ await page.goto('/');await page.getByRole('button',{name:'Discover',exact:true}).click();
+ // Connections in the library use abstract similarity too.
+ await expect(page.locator('.settings-card').filter({hasText:'Connections in your library'})).toContainText('% match');
+ await page.getByRole('button',{name:'Find published papers'}).click();
+ // Ranked by similarity (not citations); papers already in the library are hidden.
+ await expect(page.locator('.result-card').first().locator('h3')).toHaveText('Linear attention transformers');
+ await expect(page.locator('.result-card').first()).toContainText('% match');
+ await expect(page.getByText('1 already in your library is hidden.')).toBeVisible();
+ await expect(page.getByRole('heading',{name:/FlashAttention/})).toHaveCount(0);
+ expect(asked[0]).toMatch(/search=Attention Is All You Need/);
+ await page.screenshot({path:'test-results/discover-openalex.png'});
+ // Cited by and References.
+ await page.getByRole('tab',{name:/Cited by/}).click();
+ await expect(page.getByRole('heading',{name:'A paper citing transformers'})).toBeVisible();
+ await expect(page.getByText(/1,234 papers cite this one/)).toBeVisible();
+ await page.getByRole('tab',{name:/References/}).click();
+ await expect(page.getByRole('heading',{name:'Neural machine translation by jointly learning to align'})).toBeVisible();
+ // Adding a result pre-fills the form, abstract included.
+ await page.getByRole('tab',{name:/Related/}).click();
+ await page.locator('.result-card').first().getByRole('button',{name:'Add to reading list'}).click();
+ await expect(page.getByLabel('Paper title')).toHaveValue('Linear attention transformers');
+ await expect(page.getByRole('textbox',{name:/^Abstract/})).toHaveValue(/linear cost/);
+ await page.getByRole('button',{name:'Cancel',exact:true}).click();
+ // OpenAlex down → Crossref; both down → a clear error.
+ openalexDown=true;
+ await page.getByRole('button',{name:'Find published papers'}).click();
+ await expect(page.getByRole('heading',{name:'Crossref fallback result'})).toBeVisible();
+ await expect(page.getByText(/From Crossref/)).toBeVisible();
+ crossrefDown=true;
+ await page.getByRole('button',{name:'Find published papers'}).click();
+ await expect(page.getByRole('alert')).toContainText('Paper search is unavailable');
 });
 test('Discover: pick the starting paper by partial search',async({page})=>{
  await page.goto('/');

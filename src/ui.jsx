@@ -1,5 +1,5 @@
 import React, {useEffect, useRef, useState} from 'react';
-import {X, Pencil, Check} from 'lucide-react';
+import {X, Pencil, Check, Star} from 'lucide-react';
 import {toPoints} from './research';
 export function Points({text}){const items=toPoints(text);return items.length?<ul className="points">{items.map((item,i)=><li key={i}>{item}</li>)}</ul>:<p className="muted">No notes yet.</p>}
 export function Modal({title,children,onClose,wide=false,dismissBackdrop=true}) {
@@ -26,3 +26,6 @@ export function RenameField({label, value, canEdit, onSave, as: Tag = 'h2', maxL
     {error && <span className="form-error small" role="alert">{error}</span>}
   </form>;
 }
+
+export function Stars({value,size=12}){const full=Math.round(value);return <span className="stars" aria-label={`${value} out of 5 stars`} title={`${value} / 5`}>{[1,2,3,4,5].map(n=><Star key={n} size={size} aria-hidden="true" className={n<=full?'on':''}/>)}</span>}
+export function CommunityRatings({list}){if(!list.length)return <p className="community-ratings muted">No community ratings yet.</p>;return <div className="community-ratings"><span className="community-label">community relevance</span>{list.map(r=><span key={r.category} className="community-row"><span className="community-topic">{r.category}</span><Stars value={r.avg}/><b>{r.avg.toFixed(1)}</b><small>({r.ratings} {r.ratings===1?'rating':'ratings'})</small></span>)}</div>}

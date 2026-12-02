@@ -7,6 +7,7 @@ but by can could did do does doing down during each few for from further had has
 is it its itself just me more most my no nor not now of off on once only or other our ours out over own paper papers propose proposed
 same she should so some such than that the their them then there these they this those through to too under until up us use used uses
 using very via was we were what when where which while who whom why will with would you your show shows shown results result approach
+pre post non sub multi semi anti self co re
 method methods based new novel work works study studies first one two three also however thus within without across among`.split(/\s+/));
 
 /** Lower-case words, minus stop words, with plurals folded (models → model). */
@@ -164,4 +165,23 @@ export function keywordTags(paper, library = [], existing = [], limit = 6) {
   const surface = term => source.match(new RegExp(`\\b${term.split(' ').map(w => w.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')).join('[\\s-]+')}\\b`, 'i'))?.[0] || term;
   for (const c of chosen) push(tagCase(surface(c.term)), 'text');
   return out.slice(0, limit);
+}
+
+/**
+ * Candidates that resemble a set of example documents (e.g. papers shared in a group), best first.
+ * Examples and candidates are paper-like objects with an id; they are indexed together.
+ */
+export function suggestLike(examples, candidates, limit = 3) {
+  if (!examples.length || !candidates.length) return [];
+  const index = buildIndex([...examples, ...candidates]);
+  const profile = centroid(examples.map(e => index.vectors.get(e.id)).filter(Boolean));
+  return profile ? rank(candidates, profile, index).slice(0, limit) : [];
+}
+/** Paper-like documents for papers shared in a group: one per tile, merging every member's version. */
+export function tileDocs(tiles) {
+  return tiles.map(t => {
+    const ps = t.versions.map(v => v.paper || {});
+    const join = k => ps.map(p => p[k]).filter(Boolean).join(' ');
+    return {id: `tile:${t.id}`, title: ps[0]?.title || '', abstract: join('abstract'), takeaway: join('takeaway'), methods: join('methods'), findings: join('findings'), notes: join('notes'), groups: [...new Set(ps.flatMap(p => p.topics || []))]};
+  });
 }

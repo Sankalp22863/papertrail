@@ -66,3 +66,13 @@ test('keyword tags without a keyword list use the title and abstract', () => {
   assert.equal(tags[0].source, 'text');
   assert.ok(tags.some(t => /kv cache/i.test(t.tag)));
 });
+import {suggestLike, tileDocs} from '../src/similarity.js';
+test('group suggestions: library papers like the papers shared in the group', () => {
+  const tiles = [{id: 't1', versions: [{paper: {title: 'FlashAttention', abstract: 'Tiling attention reduces memory traffic for transformer training.', topics: ['Memory systems']}}, {paper: {title: 'FlashAttention', notes: 'IO-aware attention, HBM vs SRAM.'}}]}];
+  const docs = tileDocs(tiles);
+  assert.equal(docs[0].id, 'tile:t1');
+  assert.match(docs[0].notes, /IO-aware/);
+  const picks = suggestLike(docs, library.filter(p => p.id !== 'flash'), 2);
+  assert.ok(['paged', 'ring'].includes(picks[0].paper.id));
+  assert.deepEqual(suggestLike([], library), []);
+});
