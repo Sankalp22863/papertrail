@@ -140,3 +140,18 @@ test('keyword tags are suggested from the paper and added with a click',async({p
  await expect(page.getByLabel(/Topic groups/)).toHaveValue(/Systolic arrays/);
  await expect(box.getByRole('button',{name:'Add tag Systolic arrays'})).toHaveCount(0); // already added
 });
+test('the top bar switches between dark and light mode, and remembers it',async({page})=>{
+  await page.emulateMedia({colorScheme:'light'});
+  await page.goto('/');
+  const root=page.locator('html');
+  await expect(root).toHaveAttribute('data-theme','dark');
+  await page.getByRole('button',{name:'Switch to light mode'}).click();
+  await expect(root).toHaveAttribute('data-theme','light');
+  expect(await page.evaluate(()=>getComputedStyle(document.body).backgroundColor)).toBe('rgb(255, 255, 255)');
+  await page.reload();
+  await expect(root).toHaveAttribute('data-theme','light');
+  await page.screenshot({path:'test-results/light-mode.png'});
+  await page.getByRole('button',{name:'Switch to dark mode'}).click();
+  await expect(root).toHaveAttribute('data-theme','dark');
+  await page.screenshot({path:'test-results/dark-mode.png'});
+});

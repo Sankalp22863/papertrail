@@ -155,3 +155,11 @@ export async function loadMyProfile(id) { return check(await cloud.from('profile
 export async function removeProjectTile(projectId, tileId) { check(await cloud.from('project_shares').delete().eq('project_id', projectId).eq('tile_id', tileId)); }
 /** Admins rename a group (allowed by the "Admins rename group" policy). */
 export async function renameGroup(id, name) { check(await cloud.from('reading_groups').update({name}).eq('id', id)); }
+
+// Friend profiles and people search (see supabase/groups.sql).
+/** A friend's reading summary (counts, months, top topics; no titles), or my own. */
+export async function friendProfile(id) { return check(await cloud.rpc('friend_profile', {other: id})); }
+/** Hide or show my reading summary from friends. */
+export async function setStatsHidden(hide) { check(await cloud.rpc('set_stats_hidden', {hide})); }
+/** People whose user ID or name starts with the query (2+ characters), with how they relate to me. */
+export async function searchPeople(query) { return list(check(await cloud.rpc('search_profiles', {query}))); }

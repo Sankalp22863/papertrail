@@ -5,7 +5,7 @@ test.skip(!process.env.AUTH_REGRESSION,'Requires the isolated auth-test build');
 const base='https://papertrail-auth-test.supabase.co';
 const key='sb-papertrail-auth-test-auth-token';
 const me='11111111-1111-4111-8111-111111111111',ada='22222222-2222-4222-8222-222222222222',bob='33333333-3333-4333-8333-333333333333';
-const cara='55555555-5555-4555-8555-555555555555';
+const cara='55555555-5555-4555-8555-555555555555',dee='66666666-6666-4666-8666-666666666666';
 const others=Array.from({length:8},(_,i)=>`4444444${i}-4444-4444-8444-444444444444`);
 const user={id:me,email:'reader@example.test',aud:'authenticated',role:'authenticated',app_metadata:{provider:'google'},user_metadata:{},created_at:'2026-01-01T00:00:00Z'};
 const session={user,access_token:'test-access-token',refresh_token:'test-refresh-token',token_type:'bearer',expires_in:3600,expires_at:Math.floor(Date.now()/1000)+3600};
@@ -24,13 +24,16 @@ async function mock(page,shareCalls,rpcCalls=[],{extraTiles=0,emailWorks=true,pe
   const url=decodeURIComponent(route.request().url());
   if(url.includes('/auth/v1/user'))return route.fulfill({json:user});
   if(url.includes('/rest/v1/libraries'))return route.fulfill({json:{data:{papers:[mine,second],goals:[]}}});
+  if(url.includes('/rest/v1/rpc/search_profiles')){const q=route.request().postDataJSON().query.toLowerCase();return route.fulfill({json:[{id:dee,handle:'dee_dram',display_name:'Dee Dram',avatar_url:'',relation:null},{id:bob,handle:'bob_byte',display_name:'Bob Byte',avatar_url:'',relation:'received'},{id:ada,handle:'ada_lovelace',display_name:'Ada Lovelace',avatar_url:'',relation:'friend'}].filter(p=>p.handle.startsWith(q)||p.display_name.toLowerCase().startsWith(q))});}
+  if(url.includes('/rest/v1/rpc/friend_profile')){const other=route.request().postDataJSON().other;return route.fulfill({json:other===me?{hidden:false}:{hidden:false,since:'2025-09-15T00:00:00Z',papers:20,read:9,reading:3,to_read:8,with_pdf:6,with_takeaway:7,first_added:'2025-01-04',last_read:'2026-11-20',read_months:{'2026-11':2,'2026-10':1,'2026-09':3},topics:[{name:'Memory',papers:11,read:6},{name:'Robotics',papers:4,read:1}]}});}
+  if(url.includes('/rest/v1/rpc/set_stats_hidden')){rpcCalls.push(['set_stats_hidden',route.request().postDataJSON()]);return route.fulfill({json:null});}
   if(url.includes('/rest/v1/rpc/request_friend')){rpcCalls.push(['request_friend',route.request().postDataJSON()]);return route.fulfill({json:'pending'});}
   if(url.includes('/rest/v1/rpc/set_handle')){rpcCalls.push(['set_handle',route.request().postDataJSON()]);return route.fulfill({json:'reader_one'});}
   if(url.includes('/rest/v1/rpc/share_paper')){shareCalls.push(route.request().postDataJSON());return route.fulfill({json:'t1'});}
   if(url.includes('/storage/v1/object/sign/'))return route.fulfill({json:{signedURL:'/object/sign/papers/ada.pdf?token=signed-for-member'}});
   if(url.includes('/rest/v1/profiles'))return route.fulfill({json:url.includes('id=eq.')?profiles.filter(p=>url.includes('id=eq.'+p.id)):profiles});
   if(url.includes('/rest/v1/friendships')&&url.includes('status=eq.pending'))return route.fulfill({json:pending});
-  if(url.includes('/rest/v1/friendships'))return route.fulfill({json:[{requester:me,addressee:ada,status:'accepted'},{requester:cara,addressee:me,status:'accepted'},...pending,...others.map(id=>({requester:me,addressee:id,status:'accepted'}))]});
+  if(url.includes('/rest/v1/friendships'))return route.fulfill({json:[{requester:me,addressee:ada,status:'accepted'},{requester:cara,addressee:me,status:'accepted'},...pending,...others.map(id=>({requester:me,addressee:id,status:'accepted'})),...(rpcCalls.some(c=>c[0]==='request_friend'&&c[1].target==='dee_dram')?[{requester:me,addressee:dee,status:'pending'}]:[])]});
   if(url.includes('/rest/v1/rpc/create_invite')){const b=route.request().postDataJSON();rpcCalls.push(['create_invite',b]);return route.fulfill({json:{id:'inv-'+rpcCalls.length,token:'tok-'+rpcCalls.length,email:b.invite_email.toLowerCase(),expires_at:'2026-12-09T00:00:00Z',emailed_at:null}});}
   if(url.includes('/rest/v1/rpc/accept_invite')){rpcCalls.push(['accept_invite',route.request().postDataJSON()]);return route.fulfill({json:{kind:'group',target:'g2',name:"Ada's circle",joined:true,inviter:'Ada Lovelace'}});}
   if(url.includes('/functions/v1/send-invite')){rpcCalls.push(['send-invite',route.request().postDataJSON()]);return emailWorks?route.fulfill({json:{sent:true}}):route.fulfill({status:503,json:{error:'Email sending is not set up yet.'}});}
@@ -186,7 +189,7 @@ test('signing out while group copies sync shows no permission error',async({page
  await page.waitForTimeout(1200);
  await expect(page.getByRole('alert')).toHaveCount(0);
 });
-test('your user ID is shown and friends can be added by user ID',async({page})=>{
+test('your user ID is shown and people can be found by searching, like GitHub',async({page})=>{
  const calls=[];
  await mock(page,[],calls);
  await page.goto('/');
@@ -194,7 +197,19 @@ test('your user ID is shown and friends can be added by user ID',async({page})=>
  await expect(page.getByLabel('Your user ID')).toHaveText('@reader_0001');
  await expect(page.getByRole('button',{name:'Accept Bob Byte'})).toBeVisible();
  await expect(page.getByText('@ada_lovelace')).toBeVisible();
- await page.getByLabel("Friend's user ID or email").fill('@bob_byte');
+ const search=page.getByLabel('Search people by user ID, name, or email');
+ await search.fill('@bo');
+ await expect(page.locator('.people-results').getByRole('button',{name:'Accept Bob Byte'})).toBeVisible();
+ await search.fill('@de');
+ await page.getByRole('button',{name:'Add Dee Dram'}).click();
+ await expect(page.getByRole('status')).toContainText('Friend request sent to Dee Dram');
+ await expect(page.locator('.people-results').getByText('Requested')).toBeVisible();
+ await expect(page.getByText('waiting for them [1]')).toBeVisible();
+ await search.fill('ada');
+ await expect(page.locator('.people-results').getByText('Friends')).toBeVisible();
+ await search.fill('zed');
+ await expect(page.getByText('Nobody matches “zed”')).toBeVisible();
+ await search.fill('friend@example.test');
  await page.getByRole('button',{name:'Add',exact:true}).click();
  await expect(page.getByRole('status')).toContainText('Friend request sent');
  await page.getByRole('button',{name:'Change',exact:true}).click();
@@ -205,7 +220,43 @@ test('your user ID is shown and friends can be added by user ID',async({page})=>
  await page.getByRole('button',{name:'Save',exact:true}).click();
  await expect(page.getByRole('status')).toContainText('Your user ID is now @reader_one');
  await page.screenshot({path:'test-results/user-id.png'});
- expect(calls).toEqual([['request_friend',{target:'@bob_byte'}],['set_handle',{wanted:'reader_one'}]]);
+ expect(calls).toEqual([['request_friend',{target:'dee_dram'}],['request_friend',{target:'friend@example.test'}],['set_handle',{wanted:'reader_one'}]]);
+});
+test('before groups.sql is re-run, exact user IDs can still be added',async({page})=>{
+ const calls=[];
+ await mock(page,[],calls);
+ await page.route(base+'/rest/v1/rpc/search_profiles',route=>route.fulfill({status:404,json:{code:'PGRST202',message:'Could not find the function public.search_profiles(query) in the schema cache'}}));
+ await page.goto('/');
+ await page.getByRole('button',{name:/^Friends/}).click();
+ await page.getByLabel('Search people by user ID, name, or email').fill('@Dee_Dram');
+ await expect(page.getByText('Search needs the latest')).toBeVisible();
+ await page.getByRole('button',{name:'Send request to @dee_dram'}).click();
+ await expect(page.getByRole('status')).toContainText('Friend request sent to @dee_dram');
+ expect(calls).toEqual([['request_friend',{target:'dee_dram'}]]);
+});
+test("a friend's profile shows reading stats, topics, friendship age, and a fun fact",async({page})=>{
+ const calls=[],errors=[];page.on('pageerror',e=>errors.push(e.message));
+ await mock(page,[],calls);
+ await page.goto('/');
+ await page.getByRole('button',{name:/^Friends/}).click();
+ await page.getByRole('button',{name:"View Ada Lovelace's profile"}).click();
+ const dialog=page.getByRole('dialog',{name:"Ada Lovelace's profile"});
+ await expect(dialog.getByRole('list',{name:'Reading stats'})).toContainText('9read');
+ await expect(dialog).toContainText('Friends for');
+ await expect(dialog).toContainText('Citation collector');
+ await expect(dialog).toContainText('last finished Nov 20, 2026');
+ await expect(dialog).toContainText('In common with you: Memory.');
+ await expect(dialog).toContainText('Groups together: Memory club, Ada');
+ await expect(dialog.locator('.fun-fact p')).not.toBeEmpty();
+ const first=await dialog.locator('.fun-fact p').textContent();
+ await dialog.getByRole('button',{name:'Another one'}).click();
+ await expect(dialog.locator('.fun-fact p')).not.toHaveText(first);
+ await page.screenshot({path:'test-results/friend-profile.png'});
+ await dialog.getByRole('button',{name:'Done'}).click();
+ await page.getByLabel('Show my reading stats to friends').uncheck();
+ await expect(page.getByLabel('Show my reading stats to friends')).not.toBeChecked();
+ expect(calls).toEqual([['set_stats_hidden',{hide:true}]]);
+ expect(errors).toEqual([]);
 });
 test('the + button shares library papers, or a new paper, into the open group',async({page})=>{
  const calls=[];

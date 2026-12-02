@@ -126,3 +126,61 @@ test('group view: preference and switching, but always by person above 25 papers
   assert.equal(groupView(5, 'people', 'all'), 'all');
   assert.equal(groupView(26, 'all', 'all'), 'people');
 });
+
+// ===== Friend profiles =====
+import {friendshipAge, readerTitle, readingStreak, topicsInCommon, funFacts, localDate} from '../src/social-core.js';
+
+test('friendshipAge reads like a person would say it', () => {
+  const now = new Date(2026, 11, 2, 12);
+  assert.equal(friendshipAge(new Date(2026, 11, 2, 9).toISOString(), now), 'today');
+  assert.equal(friendshipAge(new Date(2026, 10, 27).toISOString(), now), '5 days');
+  assert.equal(friendshipAge(new Date(2026, 8, 1).toISOString(), now), '3 months');
+  assert.equal(friendshipAge(new Date(2025, 9, 1).toISOString(), now), '1 year, 2 months');
+  assert.equal(friendshipAge(new Date(2024, 11, 1).toISOString(), now), '2 years');
+  assert.equal(friendshipAge(null, now), '');
+  assert.equal(friendshipAge('not a date', now), '');
+});
+
+test('readerTitle ranks by papers read', () => {
+  assert.equal(readerTitle(0), 'Fresh tab, no papers');
+  assert.equal(readerTitle(1), 'Abstract skimmer');
+  assert.equal(readerTitle(15), 'Footnote fanatic');
+  assert.equal(readerTitle(250), 'Walking survey paper');
+});
+
+test('readingStreak counts consecutive months, allowing an empty current month', () => {
+  const now = new Date(2026, 11, 2);
+  assert.equal(readingStreak({'2026-12': 1, '2026-11': 2, '2026-10': 1, '2026-08': 4}, now), 3);
+  assert.equal(readingStreak({'2026-11': 2, '2026-10': 1}, now), 2);
+  assert.equal(readingStreak({'2026-09': 2}, now), 0);
+  assert.equal(readingStreak(undefined, now), 0);
+});
+
+test('topicsInCommon matches my library topics case-insensitively, in their order', () => {
+  const topics = [{name: 'Memory systems'}, {name: 'Compilers'}, {name: 'Robotics'}];
+  assert.deepEqual(topicsInCommon(topics, [{groups: ['compilers ']}, {groups: ['MEMORY SYSTEMS']}]), ['Memory systems', 'Compilers']);
+  assert.deepEqual(topicsInCommon(topics, []), []);
+});
+
+test('funFacts are specific first, deterministic, and never empty', () => {
+  const now = new Date(2026, 11, 2);
+  assert.match(funFacts({papers: 0}, {now, name: 'Ada'})[0], /Ada's library is emptier/);
+  const stats = {papers: 20, read: 4, reading: 3, to_read: 13, with_pdf: 6, with_takeaway: 0, last_read: '2026-08-01',
+    read_months: {'2026-08': 1, '2026-07': 1, '2026-06': 2}, topics: [{name: 'Compilers', papers: 12, read: 3}]};
+  const facts = funFacts(stats, {now, common: []});
+  assert.deepEqual(facts, funFacts(stats, {now, common: []}));
+  assert.ok(facts.some(f => f.includes('To-read pile: 13')));
+  assert.ok(facts.some(f => f.includes('Reading 3 papers at once')));
+  assert.ok(facts.some(f => /Last finished a paper \d+ days ago/.test(f)));
+  assert.ok(facts.some(f => f.includes('60% of the library is Compilers')));
+  assert.ok(facts.some(f => f.includes('skips the takeaways')));
+  assert.ok(facts.some(f => f.includes('Zero topics in common')));
+  assert.match(facts.at(-1), /4 papers read: about 48 pages/);
+  assert.match(funFacts({papers: 2, read: 0}, {now}).at(-1), /none finished yet/);
+});
+
+test('localDate keeps date-only values on the same calendar day', () => {
+  const d = localDate('2026-11-20');
+  assert.deepEqual([d.getFullYear(), d.getMonth(), d.getDate()], [2026, 10, 20]);
+  assert.equal(localDate('2026-11-20T10:00:00Z').toISOString(), '2026-11-20T10:00:00.000Z');
+});

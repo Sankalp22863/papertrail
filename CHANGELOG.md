@@ -1,5 +1,13 @@
 # Changelog
 
+## Unreleased
+
+- **Friend profiles:** click a friend's name to see their reading profile: papers, read, reading, to read, and read this month; a reading streak; top topics as bars (with topics in common with you ticked); how long you've been friends; groups you share; a playful reader rank; and a fun fact (with "Another one"). Only counts and topics are shown, never titles, notes, or PDFs. "Show my reading stats to friends" hides yours; "Preview my profile" shows what friends see.
+- **Find people as you type:** the Friends page searches user IDs and names from 2 letters (like GitHub's user search) and adds, accepts, or shows "Friends" / "Requested" right in the results. A full email address still works. Search never shows or matches emails.
+- **Dark and light mode:** a sun/moon button in the top bar. papertrail stays dark until you pick light, and remembers your choice on this device.
+
+Database: re-run `supabase/groups.sql` (adds `friend_profile`, `set_stats_hidden`, `search_profiles`, and records when a friendship was accepted).
+
 ## 2.0.0 — 2026-12-02
 
 papertrail becomes a shared research workspace: friends, reading groups, and projects on top of the private library.

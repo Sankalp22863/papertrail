@@ -156,3 +156,68 @@ export function decksByPerson(tiles) {
 }
 /** A shared version as something the library search understands. */
 export const versionSearchable = v => ({title: v.paper?.title, authors: v.paper?.authors, venue: v.paper?.venue, year: v.paper?.year, status: v.paper?.status, groups: v.paper?.topics || []});
+
+// ===== Friend profiles =====
+const DAY = 86400000;
+const plural = (n, word) => `${n} ${word}${n === 1 ? '' : 's'}`;
+/** A date-only value (2026-11-20) as that day in local time; full timestamps as they are. */
+export const localDate = value => {
+  const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(String(value || ''));
+  return m ? new Date(+m[1], m[2] - 1, +m[3]) : new Date(value);
+};
+const monthKey = d => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}`;
+/** How long two people have been friends, e.g. "today", "5 days", "3 months", "1 year, 2 months". */
+export function friendshipAge(since, now = new Date()) {
+  const start = new Date(since);
+  if (!since || Number.isNaN(start.getTime())) return '';
+  const days = Math.max(0, Math.floor((now - start) / DAY));
+  if (days < 1) return 'today';
+  if (days < 31) return plural(days, 'day');
+  let months = (now.getFullYear() - start.getFullYear()) * 12 + now.getMonth() - start.getMonth() - (now.getDate() < start.getDate() ? 1 : 0);
+  months = Math.max(1, months);
+  if (months < 12) return plural(months, 'month');
+  const years = Math.floor(months / 12), rest = months % 12;
+  return rest ? `${plural(years, 'year')}, ${plural(rest, 'month')}` : plural(years, 'year');
+}
+/** A playful rank from the number of papers read. */
+export function readerTitle(read = 0) {
+  const ranks = [[100, 'Walking survey paper'], [40, 'Literature-review machine'], [15, 'Footnote fanatic'], [5, 'Citation collector'], [1, 'Abstract skimmer'], [0, 'Fresh tab, no papers']];
+  return ranks.find(([min]) => read >= min)[1];
+}
+/** Months in a row, ending this month (or last month, if nothing is read yet this month), with a paper read. */
+export function readingStreak(readMonths = {}, now = new Date()) {
+  const d = new Date(now.getFullYear(), now.getMonth(), 1);
+  if (!readMonths[monthKey(d)]) d.setMonth(d.getMonth() - 1);
+  let n = 0;
+  while (readMonths[monthKey(d)] > 0) { n += 1; d.setMonth(d.getMonth() - 1); }
+  return n;
+}
+/** Their top topics that also appear in my library (case-insensitive), in their order. */
+export function topicsInCommon(topics = [], myPapers = []) {
+  const mine = new Set(myPapers.flatMap(p => p.groups || []).map(g => String(g).trim().toLowerCase()));
+  return topics.filter(t => mine.has(String(t.name).trim().toLowerCase())).map(t => t.name);
+}
+/**
+ * Light-hearted one-liners about a friend's reading, most specific first. Deterministic, so the
+ * same stats always give the same lines; the profile shows one at a time.
+ */
+export function funFacts(stats = {}, {now = new Date(), common = null, name = 'They'} = {}) {
+  const {papers = 0, read = 0, reading = 0, to_read: toRead = 0, with_pdf: withPdf = 0, with_takeaway: withTakeaway = 0, topics = [], last_read: lastRead} = stats;
+  if (!papers) return [`${name}'s library is emptier than a reviewer's list of compliments.`];
+  const out = [], streak = readingStreak(stats.read_months, now), thisMonth = stats.read_months?.[monthKey(now)] || 0;
+  if (thisMonth >= 4) out.push(`Already ${thisMonth} papers read this month. Somebody's showing off.`);
+  if (streak >= 3) out.push(`${streak}-month reading streak. Do not break the chain.`);
+  if (toRead >= 5 && toRead >= read * 2) out.push(`To-read pile: ${toRead}. Read pile: ${read}. Optimism is a renewable resource.`);
+  if (reading >= 3) out.push(`Reading ${reading} papers at once. Tab count: probably alarming.`);
+  const days = lastRead ? Math.floor((now - localDate(lastRead)) / DAY) : null;
+  if (days !== null && days >= 60) out.push(`Last finished a paper ${days} days ago. A gentle nudge may be in order.`);
+  const top = topics[0];
+  if (top && papers >= 4 && top.papers / papers >= 0.5) out.push(`${Math.round(top.papers / papers * 100)}% of the library is ${top.name}. Specialist energy.`);
+  if (read >= 3 && withTakeaway / read < 0.3) out.push('Reads the papers, skips the takeaways. Living dangerously.');
+  if (withPdf >= 5) out.push(`${withPdf} annotated PDFs. Highlighter budget: concerning.`);
+  if (common && common.length === 0 && topics.length) out.push('Zero topics in common with you. Opposites attract?');
+  if (common && common.length >= 3) out.push(`${common.length} topics in common with you. Basically a reading-group-in-waiting.`);
+  if (read) out.push(`${read} ${read === 1 ? 'paper' : 'papers'} read: about ${(read * 12).toLocaleString('en-US')} pages and ${read * 2} cups of coffee, give or take.`);
+  else out.push(`${plural(papers, 'paper')} saved, none finished yet. The collector phase is valid.`);
+  return out;
+}

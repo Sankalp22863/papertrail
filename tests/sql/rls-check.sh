@@ -240,4 +240,30 @@ check authenticated $B 0     "re-sharing without the PDF ends B's access"    "se
 check authenticated $B 1     "B leaves the project"                          "with d as (delete from public.project_members where project_id='$PJ3' and user_id='$B' returning 1) select count(*) from d;"
 check authenticated $A 0     "leaving removes B's versions"                  "select count(*) from public.project_shares where user_id='$B';"
 check authenticated $A 1     "the owner can take down a version"             "with d as (delete from public.project_shares where user_id='$(U 3)' returning 1) select count(*) from d;"
+# Friend profiles: reading summaries for friends only, and people search.
+LIB='{"papers":[{"id":"1","title":"SECRET TITLE","status":"Read","groups":["Memory"," memory "],"completedAt":"2026-11-03T00:00:00Z","addedAt":"2026-10-01","takeaway":"x"},{"id":"2","status":"To read","groups":["Compilers"]},{"id":"3","status":"Read","sample":true,"groups":["Memory"]}],"goals":[]}'
+check authenticated $A 1     "A saves a library with papers"                 "with u as (update public.libraries set data='$LIB' where user_id='$A' returning 1) select count(*) from u;"
+P -c "insert into public.friendships(requester,addressee,status,created_at) values ('$(U 9)','$(U 10)','accepted','2024-01-02T00:00:00Z');" >/dev/null
+PGOPTIONS="-c client_min_messages=warning" P -f "$ROOT/supabase/groups.sql" >/dev/null  # re-run, as after an upgrade
+check authenticated "$(U 9)" 2024-01-02 "re-running groups.sql dates older friendships by their request" "select to_char(accepted_at at time zone 'UTC','YYYY-MM-DD') from public.friendships where requester='$(U 9)' and addressee='$(U 10)';"
+check authenticated $B 1     "accepting a request records when"              "select count(*) from public.friendships where requester='$A' and addressee='$B' and accepted_at is not null;"
+check authenticated $B "2|1|0|1" "friend B sees A's counts (examples skipped)" "select (s->>'papers')||'|'||(s->>'read')||'|'||(s->>'reading')||'|'||(s->>'to_read') from (select public.friend_profile('$A') s) x;"
+check authenticated $B "Memory|1|1" "a paper counts once per topic (case ignored)"          "select t->>'name'||'|'||(t->>'papers')||'|'||(t->>'read') from (select public.friend_profile('$A')->'topics'->0 t) x;"
+check authenticated $B 1     "months read are counted"                       "select public.friend_profile('$A')->'read_months'->>'2026-11';"
+check authenticated $B f     "no titles or notes leave the library"          "select public.friend_profile('$A')::text like '%SECRET%';"
+check authenticated "$(U 5)" error "a project co-member who is not a friend cannot see A's reading profile"    "select public.friend_profile('$A');"
+check anon ""          error "logged-out visitors cannot see reading profiles" "select public.friend_profile('$A');"
+check authenticated "$(U 5)" error "clients cannot hide stats for others directly" "update public.profiles set stats_hidden=true where id='$A';"
+check authenticated $A ok    "A hides their reading stats"                   "select public.set_stats_hidden(true);"
+check authenticated $B "true|" "friends then see only that it is hidden"      "select (s->>'hidden')||'|'||coalesce(s->>'papers','') from (select public.friend_profile('$A') s) x;"
+check authenticated $A 2     "A still sees their own numbers"                "select public.friend_profile('$A')->>'papers';"
+check authenticated $A ok    "A shows them again"                            "select public.set_stats_hidden(false);"
+check authenticated $C ada_l "C finds A by the start of the user ID"         "select public.search_profiles('@ADA')->0->>'handle';"
+check authenticated $C 0     "underscores in a search are literal"           "select jsonb_array_length(public.search_profiles('ad_'));"
+check authenticated $C 0     "one letter is too short to search"             "select jsonb_array_length(public.search_profiles('a'));"
+check authenticated $C 0     "search never matches emails"                   "select jsonb_array_length(public.search_profiles('a@example'));"
+check authenticated $C f     "search results carry no emails"                "select public.search_profiles('ada')::text like '%example.test%';"
+check authenticated $B friend "search shows existing friends as friends"     "select public.search_profiles('ada_l')->0->>'relation';"
+check authenticated $A 0     "search leaves yourself out"                    "select jsonb_array_length(public.search_profiles('ada_l'));"
+check anon ""          error "logged-out visitors cannot search people"      "select public.search_profiles('ada');"
 echo; [[ $fails == 0 ]] && echo "All RLS checks passed." || { echo "$fails RLS check(s) failed."; exit 1; }

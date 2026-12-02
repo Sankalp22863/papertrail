@@ -1,5 +1,5 @@
 import React, {useCallback, useEffect, useMemo, useRef, useState} from 'react';
-import {Users, UserPlus, Check, X, Plus, Trash2, LogOut, Share2, ArrowUpRight, RefreshCw, BookOpen, Clock, Crown, Info, Mail, Search, FilePlus, FileText, NotebookPen, Star, ShieldCheck, ShieldPlus, ShieldMinus} from 'lucide-react';
+import {Users, UserPlus, Check, X, Plus, Trash2, LogOut, Share2, ArrowUpRight, RefreshCw, BookOpen, Clock, Crown, Info, Mail, Search, FilePlus, FileText, NotebookPen, Star, ShieldCheck, ShieldPlus, ShieldMinus, Sparkles, Shuffle, Lock, Flame, CalendarHeart} from 'lucide-react';
 import {Modal, Points, RenameField, usePage, ShowMore} from './ui';
 import {MeetingSummary, MeetingEditor} from './Meeting';
 import {nextMeeting, describeMeeting} from './meeting-core';
@@ -10,8 +10,8 @@ import {pdfUrl} from './storage';
 import {PaperPicker} from './PaperPicker';
 import {inviteEmail, inviteWhat} from '../supabase/functions/_shared/invite-email.js';
 import {safeUrl, shortAuthors} from './research';
-import {loadSocial, renameGroup, setGroupMeeting, setMemberRole, setHandle, syncProfile, requestFriend, respondFriend, removeFriend, cancelRequest, createInvite, cancelInvite, listInvites, emailInvite, inviteLink, createGroup, deleteGroup, addMember, removeMember, loadShares, sharesOf, sharePaper, unshare, GROUPS_SETUP} from './social';
-import {DECK_THRESHOLD, DECKS_ONLY_THRESHOLD, groupView, decksByPerson, versionSearchable, MAX_SHARERS, SHARE_ALL, includeOf, sharablePdf, groupRatings, memberActions, roleLabel, buildTiles, inLibrary, friendLists, handleProblem, cleanHandle, displayName, initials, avatarColor, avatarUrl, shareKeys} from './social-core';
+import {loadSocial, renameGroup, setGroupMeeting, setMemberRole, setHandle, syncProfile, requestFriend, respondFriend, removeFriend, cancelRequest, createInvite, cancelInvite, listInvites, emailInvite, inviteLink, createGroup, deleteGroup, addMember, removeMember, loadShares, sharesOf, sharePaper, unshare, friendProfile, setStatsHidden, searchPeople, GROUPS_SETUP} from './social';
+import {DECK_THRESHOLD, DECKS_ONLY_THRESHOLD, groupView, decksByPerson, versionSearchable, MAX_SHARERS, SHARE_ALL, includeOf, sharablePdf, groupRatings, memberActions, roleLabel, buildTiles, inLibrary, friendLists, handleProblem, cleanHandle, displayName, initials, avatarColor, avatarUrl, shareKeys, friendshipAge, readerTitle, readingStreak, topicsInCommon, funFacts, localDate} from './social-core';
 
 /** A round photo (or initials) for one reader. */
 export function Avatar({profile,id,size=30,title}){
@@ -53,17 +53,100 @@ function ConfirmDialog({c}){
  if(c.confirm.blocked)return <Modal title={c.confirm.title} onClose={()=>c.setConfirm(null)}><div className="modal-body"><div className="alert error" role="alert">{c.confirm.body}</div><div className="modal-actions"><button className="primary" onClick={()=>c.setConfirm(null)}>OK</button></div></div></Modal>;
  return <Modal title={c.confirm.title} onClose={()=>c.setConfirm(null)}><div className="modal-body"><p>{c.confirm.body}</p><div className="modal-actions"><button onClick={()=>c.setConfirm(null)}>Cancel</button><button className="danger" disabled={c.busy} onClick={()=>{const x=c.confirm;c.setConfirm(null);c.act(()=>x.run());}}>{c.confirm.label}</button></div></div></Modal>;
 }
-function PersonRow({c,id,detail,children}){
+function PersonRow({c,id,detail,onOpen,children}){
  const p=c.profile(id);
- return <li><Avatar profile={p}/><span><strong>{displayName(p)}</strong><small>{detail??c.tag(id)}</small></span>{children}</li>;
+ const body=<><Avatar profile={p}/><span><strong>{displayName(p)}</strong><small>{detail??c.tag(id)}</small></span></>;
+ return <li>{onOpen?<button className="person-open" aria-label={`View ${displayName(p)}'s profile`} title="View profile" onClick={onOpen}>{body}</button>:body}{children}</li>;
 }
 
-export function FriendsPage({user,onLogin,requestsVersion=0,onIncoming,onHandle}){
+/** Find people by user ID or name as you type, and send requests from the results (like GitHub's user search). */
+function PeopleSearch({c,onOpen}){
+ const [query,setQuery]=useState(''),[results,setResults]=useState([]),[state,setState]=useState('idle');
+ const seq=useRef(0);
+ const q=query.trim().replace(/^@+/,'');
+ const looksLikeEmail=/\S+@\S+\.\S+/.test(query.trim());
+ useEffect(()=>{
+  const n=++seq.current;
+  if(q.length<2||q.includes('@')){setResults([]);setState('idle');return;}
+  setState('searching');
+  const t=setTimeout(()=>searchPeople(q).then(r=>{if(n===seq.current){setResults(r);setState('done');}}).catch(e=>{if(n===seq.current){setResults([]);setState(e.message===GROUPS_SETUP?'setup':'error');}}),250);
+  return ()=>clearTimeout(t);
+ },[q]);
+ const add=(target,label)=>c.act(async()=>{const status=await requestFriend(target);if(looksLikeEmail)setQuery('');return status==='accepted'?`You and ${label} are now friends.`:status==='pending'?`Friend request sent to ${label}. They will see it on their Friends page.`:`You and ${label} are already friends.`;});
+ // Follow the Friends lists (refreshed after every action), so cancelling or unfriending shows Add again.
+ const relation=r=>c.friends.includes(r.id)?'friend':c.outgoing.includes(r.id)?'sent':c.incoming.includes(r.id)?'received':null;
+ return <div className="people-search">
+  <form className="inline-form" onSubmit={e=>{e.preventDefault();if(looksLikeEmail)add(query.trim(),query.trim());else if(results[0]&&!results[0].relation&&cleanHandle(q)===results[0].handle)add(results[0].handle,displayName(results[0]));}}>
+   <label className="search"><Search size={15}/><input aria-label="Search people by user ID, name, or email" placeholder="@user_id, name, or email" value={query} onChange={e=>setQuery(e.target.value)} autoCapitalize="none" spellCheck={false} autoComplete="off"/></label>
+   {looksLikeEmail&&<button className="primary" disabled={c.busy} type="submit">Add</button>}
+  </form>
+  {q.length>=2&&!q.includes('@')&&<div className="people-results" aria-live="polite">
+   {state==='searching'&&!results.length&&<p className="muted small">Searching…</p>}
+   {state==='setup'&&<p className="muted small">Search needs the latest <code>supabase/groups.sql</code>. Run it again in the Supabase SQL editor. Meanwhile, exact user IDs still work.</p>}
+   {state==='error'&&<p className="muted small">Search isn't available right now. You can still send a request to an exact user ID.</p>}
+   {(state==='setup'||state==='error')&&!handleProblem(q)&&<button className="primary" disabled={c.busy} onClick={()=>add(cleanHandle(q),`@${cleanHandle(q)}`)}><UserPlus size={14}/>Send request to @{cleanHandle(q)}</button>}
+   {state==='done'&&!results.length&&<p className="muted small">Nobody matches “{q}”. They may not have signed in yet: invite them by email below.</p>}
+   {results.length>0&&<ul className="people picker-people">{results.map(r=>{const rel=relation(r),label=displayName(r);return <li key={r.id}>
+    {rel==='friend'?<button className="person-open" aria-label={`View ${label}'s profile`} onClick={()=>onOpen(r.id)}><Avatar profile={r}/><span><strong>{label}</strong><small>@{r.handle}</small></span></button>
+     :<><Avatar profile={r}/><span><strong>{label}</strong><small>@{r.handle}</small></span></>}
+    {rel==='friend'?<span className="in-library"><Check size={13}/>Friends</span>
+     :rel==='sent'?<span className="in-library">Requested</span>
+     :rel==='received'?<button className="primary" disabled={c.busy} aria-label={`Accept ${label}`} onClick={()=>c.act(async()=>{await respondFriend(r.id,true);return `You and ${label} are now friends.`;})}><Check size={14}/>Accept</button>
+     :<button className="primary" disabled={c.busy} aria-label={`Add ${label}`} onClick={()=>add(r.handle,label)}><UserPlus size={14}/>Add</button>}
+   </li>;})}</ul>}
+  </div>}
+ </div>;
+}
+
+/** A friend's (or my own) reading profile: counts, topics, friendship age, and a fun fact. */
+function FriendProfile({c,id,library=[],onClose}){
+ const [stats,setStats]=useState(null),[error,setError]=useState(''),[fact,setFact]=useState(0);
+ useEffect(()=>{let alive=true;friendProfile(id).then(s=>{if(alive)setStats(s||{});}).catch(e=>{if(alive)setError(e.message===GROUPS_SETUP?'Friend profiles need the latest supabase/groups.sql. Run it again in the Supabase SQL editor.':e.message||'Could not load this profile.');});return ()=>{alive=false;};},[id]);
+ const p=c.profile(id),mine=id===c.me,name=mine?'You':displayName(p),first=name.split(' ')[0];
+ const now=new Date(),month=`${now.getFullYear()}-${String(now.getMonth()+1).padStart(2,'0')}`;
+ const common=stats&&!mine?topicsInCommon(stats.topics,library):null;
+ const facts=stats&&!stats.hidden?funFacts(stats,{now,common,name:first}):[];
+ const groups=c.social.groups.filter(g=>c.social.members.some(m=>m.group_id===g.id&&m.user_id===id)&&c.social.members.some(m=>m.group_id===g.id&&m.user_id===c.me));
+ const streak=stats?readingStreak(stats.read_months,now):0;
+ const long=iso=>iso?localDate(iso).toLocaleDateString(undefined,{year:'numeric',month:'short',day:'numeric'}):'';
+ const max=Math.max(1,...(stats?.topics||[]).map(t=>t.papers));
+ return <Modal title={mine?'Your profile, as friends see it':`${displayName(p)}'s profile`} onClose={onClose}><div className="modal-body friend-profile">
+  <div className="account-head"><Avatar profile={p} id={id} size={64}/><div><strong>{displayName(p)}</strong><span>{p.handle?`@${p.handle}`:''}</span>{stats&&!stats.hidden&&<span className="reader-title"><Sparkles size={12}/>{readerTitle(stats.read)}</span>}</div></div>
+  {!mine&&stats?.since&&<p className="friend-since"><CalendarHeart size={15}/>Friends for <b>{friendshipAge(stats.since,now)}</b><span className="muted"> · since {long(stats.since)}</span></p>}
+  {error&&<div className="alert error" role="alert">{error}</div>}
+  {!stats&&!error&&<p className="muted">Loading profile…</p>}
+  {stats?.hidden&&<div className="empty small-empty"><Lock/><p>{mine?'Your reading stats are hidden from friends.':`${first} keeps their reading stats private.`}</p></div>}
+  {stats&&!stats.hidden&&<>
+   <ul className="account-stats" aria-label="Reading stats">{[['papers',stats.papers],['read',stats.read],['reading',stats.reading],['to read',stats.to_read],['this month',stats.read_months?.[month]||0]].map(([label,value])=><li key={label}><strong>{value??0}</strong><span>{label}</span></li>)}</ul>
+   <p className="friend-lines">{streak>0&&<span><Flame size={14}/>{streak}-month streak</span>}{stats.last_read&&<span>last finished {long(stats.last_read)}</span>}{stats.first_added&&<span>reading since {long(stats.first_added)}</span>}</p>
+   {stats.topics?.length>0&&<section><h3>Top topics</h3><ul className="topic-bars">{stats.topics.map(t=>{const shared=common?.includes(t.name);return <li key={t.name} className={shared?'shared':''}><span className="topic-name" title={shared?'Also in your library':undefined}>{t.name}{shared&&<Check size={12} aria-label="also in your library"/>}</span><span className="topic-bar"><i style={{width:`${Math.round(t.papers/max*100)}%`}}/><b style={{width:`${Math.round(t.read/max*100)}%`}}/></span><small>{t.read}/{t.papers} read</small></li>;})}</ul>
+    {common&&<p className="muted small">{common.length?`In common with you: ${common.join(', ')}.`:'No top topics in common with your library yet.'}</p>}</section>}
+   {facts.length>0&&<div className="fun-fact"><span>// fun fact</span><p>{facts[fact%facts.length]}</p>{facts.length>1&&<button className="text-button" onClick={()=>setFact(f=>f+1)}><Shuffle size={13}/>Another one</button>}</div>}
+  </>}
+  {!mine&&groups.length>0&&<p className="muted small">Groups together: {groups.map(g=>g.name).join(', ')}.</p>}
+  <p className="muted small">{mine?'Friends see these numbers and your top topics, never your paper titles, notes, or PDFs.':'Only counts and topics are shown. Titles, notes, and PDFs stay private.'}</p>
+  <div className="modal-actions"><button onClick={onClose}>Done</button></div>
+ </div></Modal>;
+}
+
+/** Whether friends can see my reading stats. */
+function StatsToggle({me,onPreview}){
+ const [hidden,setHidden]=useState(null),[saving,setSaving]=useState(false),[error,setError]=useState('');
+ useEffect(()=>{let alive=true;friendProfile(me).then(s=>{if(alive)setHidden(!!s?.hidden);}).catch(()=>{if(alive)setHidden(undefined);});return ()=>{alive=false;};},[me]);
+ if(hidden===undefined)return null; // not set up yet
+ return <div className="stats-toggle">
+  <label><input type="checkbox" checked={hidden===false} disabled={hidden===null||saving} onChange={async e=>{const hide=!e.target.checked;setHidden(hide);setSaving(true);setError('');try{await setStatsHidden(hide);}catch(err){setHidden(!hide);setError(err.message);}finally{setSaving(false);}}}/>Show my reading stats to friends</label>
+  <button className="text-button" onClick={onPreview}>Preview my profile</button>
+  {error&&<p className="muted small">{error}</p>}
+ </div>;
+}
+
+export function FriendsPage({user,library=[],onLogin,requestsVersion=0,onIncoming,onHandle}){
  const c=useCircle(user);
  // A new request noticed elsewhere in the app reloads this page; the badge follows what is shown here.
  useEffect(()=>{if(requestsVersion)c.refresh();},[requestsVersion]);
  useEffect(()=>{if(!c.gate)onIncoming?.(c.incoming.length);},[c.incoming.length,c.gate]);
- const [target,setTarget]=useState(''),[editingId,setEditingId]=useState(null),[copied,setCopied]=useState(false),[inviting,setInviting]=useState(false);
+ const [editingId,setEditingId]=useState(null),[copied,setCopied]=useState(false),[inviting,setInviting]=useState(false),[viewing,setViewing]=useState(null);
  const {social,me,busy,act,refresh,friends,incoming,outgoing}=c;
  const myId=social.profiles.find(p=>p.id===me)?.handle;
  useEffect(()=>{if(myId)onHandle?.(myId);},[myId]);
@@ -85,20 +168,20 @@ export function FriendsPage({user,onLogin,requestsVersion=0,onIncoming,onHandle}
      <button className="primary" disabled={busy} type="submit">Save</button><button type="button" disabled={busy} onClick={()=>setEditingId(null)}>Cancel</button>
     </form>}
     <p className="muted small">Share it so friends can send you a request.</p>
+    <StatsToggle me={me} onPreview={()=>setViewing(me)}/>
    </div>
-   <form className="inline-form" onSubmit={e=>{e.preventDefault();if(!target.trim())return;act(async()=>{const status=await requestFriend(target.trim());setTarget('');return status==='accepted'?'You are now friends.':status==='pending'?'Friend request sent. They will see it on their Friends page.':'You are already friends.';});}}>
-    <input aria-label="Friend's user ID or email" placeholder="@user_id or email" value={target} onChange={e=>setTarget(e.target.value)} required autoCapitalize="none" spellCheck={false}/>
-    <button className="primary" disabled={busy} type="submit">Add</button>
-   </form>
-   <p className="muted small">Ask for their user ID (shown on their Friends page), or use their email. They need to have signed in once.</p>
+   <span className="tiles-label">find people</span>
+   <PeopleSearch c={c} onOpen={setViewing}/>
+   <p className="muted small">Type 2+ letters of a user ID or name, or a full email address. People appear once they've signed in.</p>
    <div className="invite-cta"><span className="muted small">Not on papertrail yet?</span><button disabled={busy} onClick={()=>setInviting(true)}><Mail size={14}/>Invite by email</button></div>
   </aside>
   {inviting&&<InviteDialog kind="friend" inviterName={displayName(c.profile(me))} onClose={()=>{setInviting(false);refresh();}}/>}
+  {viewing&&<FriendProfile c={c} id={viewing} library={library} onClose={()=>setViewing(null)}/>}
   <section className="friends-main">
    <Feedback c={c}/>
    {incoming.length>0&&<div className="goal-panel"><div className="panel-title"><span><UserPlus size={15}/>requests for you [{incoming.length}]</span></div><ul className="people">{incoming.map(id=><PersonRow key={id} c={c} id={id}><button className="primary" disabled={busy} aria-label={`Accept ${name(id)}`} onClick={()=>act(async()=>{await respondFriend(id,true);return `You and ${name(id)} are now friends.`;})}><Check size={14}/>Accept</button><button disabled={busy} aria-label={`Decline ${name(id)}`} onClick={()=>act(()=>respondFriend(id,false))}>Decline</button></PersonRow>)}</ul></div>}
    <div className="goal-panel"><div className="panel-title"><span><Users size={15}/>friends [{friends.length}]</span></div>
-    {friends.length?<ul className="people">{friends.map(id=><PersonRow key={id} c={c} id={id}><button className="icon-button" aria-label={`Remove friend ${name(id)}`} disabled={busy} onClick={()=>sharedGroup(id)?c.setConfirm({title:'Can’t remove this friend',body:`You and ${name(id)} are both in the group “${sharedGroup(id).name}”. Leave that group, or remove them from it, before unfriending.`,blocked:true}):c.setConfirm({title:'Remove friend?',body:`Remove ${name(id)} from your friends? They stay in groups they already joined.`,label:'Remove friend',run:()=>removeFriend(me,id)})}><X size={16}/></button></PersonRow>)}</ul>:<p className="muted">No friends yet. Add someone by user ID or email.</p>}
+    {friends.length?<ul className="people">{friends.map(id=><PersonRow key={id} c={c} id={id} onOpen={()=>setViewing(id)}><button className="icon-button" aria-label={`Remove friend ${name(id)}`} disabled={busy} onClick={()=>sharedGroup(id)?c.setConfirm({title:'Can’t remove this friend',body:`You and ${name(id)} are both in the group “${sharedGroup(id).name}”. Leave that group, or remove them from it, before unfriending.`,blocked:true}):c.setConfirm({title:'Remove friend?',body:`Remove ${name(id)} from your friends? They stay in groups they already joined.`,label:'Remove friend',run:()=>removeFriend(me,id)})}><X size={16}/></button></PersonRow>)}</ul>:<p className="muted">No friends yet. Add someone by user ID or email.</p>}
    </div>
    {outgoing.length>0&&<div className="goal-panel"><div className="panel-title"><span><RefreshCw size={15}/>waiting for them [{outgoing.length}]</span></div><ul className="people">{outgoing.map(id=><PersonRow key={id} c={c} id={id} detail={`${c.tag(id)} · request sent`}><button disabled={busy} aria-label={`Cancel request to ${name(id)}`} onClick={()=>act(()=>cancelRequest(me,id))}>Cancel</button></PersonRow>)}</ul></div>}
   </section>
@@ -340,7 +423,7 @@ export function AccountDetails({user,stats,onSignOut,onFriends}){
    <div><dt>Last sign-in</dt><dd>{date(user.last_sign_in_at)}</dd></div>
   </dl>
   <ul className="account-stats" aria-label="Your workspace">{numbers.map(([label,value])=><li key={label}><strong>{value}</strong><span>{label}</span></li>)}</ul>
-  <p className="muted small">Your library, notes, projects, and PDFs are private to this account. Friends see only your name, photo, user ID, and the papers you share with a group or project.</p>
+  <p className="muted small">Your library, notes, projects, and PDFs are private to this account. Signed-in people can find you by name or user ID (never by partial email) and see your name and photo. Friends also see the papers you share with a group or project, and a reading summary (counts and top topics, never titles or notes) that you can hide on the Friends page.</p>
   <div className="modal-actions"><button onClick={onFriends}><UserPlus size={15}/>Friends & user ID</button><button className="danger" onClick={onSignOut}><LogOut size={15}/>Sign out</button></div>
  </div>;
 }

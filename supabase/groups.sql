@@ -43,6 +43,10 @@ create table if not exists public.friendships (
   primary key (requester, addressee),
   check (requester <> addressee)
 );
+-- When the request was accepted (older friendships fall back to created_at).
+alter table public.friendships add column if not exists accepted_at timestamptz;
+-- Friendships from before this column: the request time is the best guess, and keeps a later invite from resetting it.
+update public.friendships set accepted_at = created_at where status = 'accepted' and accepted_at is null;
 create unique index if not exists friendships_pair on public.friendships (least(requester, addressee), greatest(requester, addressee));
 
 create table if not exists public.reading_groups (
@@ -207,7 +211,7 @@ begin
   perform public.ensure_profile(me);
   perform public.ensure_profile(other);
   if exists (select 1 from public.friendships where requester = other and addressee = me and status = 'pending') then
-    update public.friendships set status = 'accepted' where requester = other and addressee = me;
+    update public.friendships set status = 'accepted', accepted_at = now() where requester = other and addressee = me;
     return 'accepted';
   end if;
   if exists (select 1 from public.friendships where (requester = me and addressee = other) or (requester = other and addressee = me)) then
@@ -222,7 +226,7 @@ language plpgsql security definer set search_path = '' as $$
 begin
   if auth.uid() is null then raise exception 'Sign in first.'; end if;
   if accept then
-    update public.friendships set status = 'accepted' where requester = other and addressee = auth.uid() and status = 'pending';
+    update public.friendships set status = 'accepted', accepted_at = now() where requester = other and addressee = auth.uid() and status = 'pending';
   else
     delete from public.friendships where requester = other and addressee = auth.uid() and status = 'pending';
   end if;
@@ -530,9 +534,9 @@ begin
   perform public.ensure_profile(me);
   perform public.ensure_profile(inv.inviter);
   -- Friendship: upgrade a waiting request in either direction, or create one.
-  update public.friendships set status = 'accepted'
+  update public.friendships set status = 'accepted', accepted_at = coalesce(accepted_at, now())
     where (requester = inv.inviter and addressee = me) or (requester = me and addressee = inv.inviter);
-  if not found then insert into public.friendships (requester, addressee, status) values (inv.inviter, me, 'accepted'); end if;
+  if not found then insert into public.friendships (requester, addressee, status, accepted_at) values (inv.inviter, me, 'accepted', now()); end if;
   -- Membership, only if the inviter still has the right to add people.
   if inv.kind = 'group' and exists (select 1 from public.reading_group_members where group_id = inv.target and user_id = inv.inviter and role = 'admin') then
     insert into public.reading_group_members (group_id, user_id) values (inv.target, me) on conflict do nothing; joined := true;
@@ -650,3 +654,81 @@ language sql stable security definer set search_path = '' as $$
       join public.project_members m on m.project_id = s.project_id and m.user_id = auth.uid()
       where s.paper->'pdf'->>'path' = object_name);
 $$;
+
+-- ===== Friend profiles and people search =====
+-- Friends can see a reading summary of each other's library: counts, months with papers read, and
+-- top topics. Never titles, notes, or PDFs. Anyone can hide theirs (stats_hidden). It is computed
+-- here, on request, and only for friends; profiles stay limited to name, photo, and user ID.
+alter table public.profiles add column if not exists stats_hidden boolean not null default false;
+
+create or replace function public.friend_profile(other uuid) returns jsonb
+language plpgsql stable security definer set search_path = '' as $$
+declare me uuid := auth.uid(); hidden boolean; since timestamptz; papers jsonb;
+begin
+  if me is null then raise exception 'Sign in first.'; end if;
+  if other is null or (other <> me and not public.are_friends(other)) then raise exception 'Only friends can see each other''s reading profile.'; end if;
+  select p.stats_hidden into hidden from public.profiles p where p.id = other;
+  select coalesce(f.accepted_at, f.created_at) into since from public.friendships f
+    where f.status = 'accepted' and ((f.requester = me and f.addressee = other) or (f.requester = other and f.addressee = me));
+  if coalesce(hidden, false) and other <> me then
+    return jsonb_build_object('hidden', true, 'since', since);
+  end if;
+  -- Example papers (sample = true) don't count.
+  select coalesce(jsonb_agg(e), '[]'::jsonb) into papers
+    from public.libraries l, jsonb_array_elements(l.data->'papers') e
+    where l.user_id = other and jsonb_typeof(e) = 'object' and coalesce(e->>'sample', '') <> 'true';
+  return jsonb_build_object(
+    'hidden', coalesce(hidden, false),
+    'since', since,
+    'papers', jsonb_array_length(papers),
+    'read', (select count(*) from jsonb_array_elements(papers) e where e->>'status' = 'Read'),
+    'reading', (select count(*) from jsonb_array_elements(papers) e where e->>'status' = 'Reading'),
+    'to_read', (select count(*) from jsonb_array_elements(papers) e where e->>'status' = 'To read'),
+    'with_pdf', (select count(*) from jsonb_array_elements(papers) e where jsonb_typeof(e->'file') = 'object'),
+    'with_takeaway', (select count(*) from jsonb_array_elements(papers) e where e->>'status' = 'Read' and btrim(coalesce(e->>'takeaway', '')) <> ''),
+    'first_added', (select min(left(e->>'addedAt', 10)) from jsonb_array_elements(papers) e where e->>'addedAt' ~ '^\d{4}-\d{2}-\d{2}'),
+    'last_read', (select max(left(e->>'completedAt', 10)) from jsonb_array_elements(papers) e where e->>'status' = 'Read' and e->>'completedAt' ~ '^\d{4}-\d{2}-\d{2}'),
+    'read_months', (select coalesce(jsonb_object_agg(m, n), '{}'::jsonb) from (
+        select left(e->>'completedAt', 7) m, count(*) n from jsonb_array_elements(papers) e
+        where e->>'status' = 'Read' and e->>'completedAt' ~ '^\d{4}-\d{2}' group by 1 order by 1 desc limit 36) x),
+    'topics', (select coalesce(jsonb_agg(jsonb_build_object('name', name, 'papers', n, 'read', r) order by n desc, r desc, name), '[]'::jsonb) from (
+        -- A paper counts once per topic, even if tagged "Memory" and "memory"; the first spelling seen names it.
+        select left((array_agg(y.tag order by y.pos))[1], 60) name, count(distinct y.pos) n, count(distinct y.pos) filter (where y.done) r
+        from (select a.pos, btrim(t) tag, a.e->>'status' = 'Read' done
+              from jsonb_array_elements(papers) with ordinality a(e, pos),
+                   jsonb_array_elements_text(case when jsonb_typeof(a.e->'groups') = 'array' then a.e->'groups' else '[]'::jsonb end) t
+              where btrim(t) <> '') y
+        group by lower(y.tag) order by 2 desc, 3 desc, 1 limit 8) x));
+end $$;
+
+-- Show or hide my reading summary from friends.
+create or replace function public.set_stats_hidden(hide boolean) returns void
+language plpgsql security definer set search_path = '' as $$
+begin
+  if auth.uid() is null then raise exception 'Sign in first.'; end if;
+  perform public.ensure_profile(auth.uid());
+  update public.profiles set stats_hidden = coalesce(hide, false), updated_at = now() where id = auth.uid();
+end $$;
+
+-- Find people to add, by user ID or name, as you type (like GitHub's user search). Returns name,
+-- photo, and user ID only, never emails; an email is still matched only in full by request_friend.
+create or replace function public.search_profiles(query text) returns jsonb
+language plpgsql stable security definer set search_path = '' as $$
+declare me uuid := auth.uid(); q text := left(lower(ltrim(btrim(coalesce(query, '')), '@')), 60); pat text;
+begin
+  if me is null then raise exception 'Sign in to search for people.'; end if;
+  if char_length(q) < 2 or position('@' in q) > 0 then return '[]'::jsonb; end if;
+  -- User IDs contain underscores: match them literally, not as LIKE wildcards.
+  pat := replace(replace(replace(q, '\', '\\'), '%', '\%'), '_', '\_');
+  return coalesce((select jsonb_agg(jsonb_build_object('id', r.id, 'handle', r.handle, 'display_name', r.display_name, 'avatar_url', r.avatar_url, 'relation', r.relation) order by r.rank, r.handle)
+    from (select p.id, p.handle, p.display_name, p.avatar_url,
+            case when p.handle = q then 0 when p.handle like pat || '%' then 1 when lower(p.display_name) like pat || '%' then 2 else 3 end rank,
+            (select case when f.status = 'accepted' then 'friend' when f.requester = me then 'sent' else 'received' end from public.friendships f
+              where (f.requester = me and f.addressee = p.id) or (f.requester = p.id and f.addressee = me)) relation
+          from public.profiles p
+          where p.id <> me and (p.handle like pat || '%' or lower(p.display_name) like pat || '%' or lower(p.display_name) like '% ' || pat || '%')
+          order by rank, p.handle limit 8) r), '[]'::jsonb);
+end $$;
+
+revoke all on function public.friend_profile(uuid), public.set_stats_hidden(boolean), public.search_profiles(text) from public, anon, authenticated;
+grant execute on function public.friend_profile(uuid), public.set_stats_hidden(boolean), public.search_profiles(text) to authenticated;

@@ -55,6 +55,14 @@ The application stores one JSON library document per account. Concurrent edits f
 
 Suggested project verification: sign in with two different Google accounts; save a paper and upload a PDF as user A; ensure user B cannot query A's library, read A's file path, create a signed URL for it, or upload into A's folder. Logged-out visitors must not read either library.
 
+## Friend profiles, people search, and themes
+
+Click a friend's name on the Friends page to see their reading profile: counts (papers, read, reading, to read, read this month), a reading streak, top topics, topics in common, how long you've been friends, and a fun fact. `friend_profile` in `supabase/groups.sql` computes it from the friend's library on request and returns counts and topic names only, never titles, notes, or PDFs. Only accepted friends can call it (not pending requests or people who only share a group or project), and anyone can hide theirs with **Show my reading stats to friends**.
+
+**Find people** searches user IDs and names as you type (2+ letters, at most 8 results) through `search_profiles`, which returns name, photo, and user ID, never emails. This means any signed-in person can find any account by name or user ID, as on GitHub. A full email address still sends a request directly.
+
+The sun/moon button in the top bar switches between dark and light mode; the choice is kept in this browser, and papertrail starts dark.
+
 ## Meeting times and reminders
 
 Groups (set by admins in **Group info**) and projects (set by the owner) can have an optional meeting time: weekly on a day, or once on a date, with a length, time zone, optional meeting link, and note. Everyone sees it in their own time zone next to an analog clock, can **Join** or **Add to calendar** (an `.ics` file that repeats weekly and has a 15-minute alarm), and gets an in-app reminder 15 minutes before while papertrail is open (plus desktop notifications if they allow them). Group meeting times are validated in `supabase/groups.sql`; project meeting times are saved with the project.
