@@ -218,4 +218,26 @@ check authenticated $A ok    "a one-time meeting works too"               "selec
 check authenticated $A ok    "admins can clear it"                        "select public.set_group_meeting('$G2',null);"
 check authenticated $A 0     "and it is gone"                             "select count(*) from public.reading_groups where id='$G2' and meeting is not null;"
 check authenticated $A error "clients cannot write the meeting directly"  "update public.reading_groups set meeting='{}' where id='$G2';"
+# Paper versions in shared projects.
+PJ3=$(psql -h 127.0.0.1 -p "$PORT" -U postgres -tAq -c "set role authenticated; select set_config('request.jwt.claim.sub','$A',false); select public.create_shared_project('{\"title\":\"Versions\"}');" | tail -1)
+P -c "insert into public.project_members(project_id,user_id) values ('$PJ3','$B');" >/dev/null
+P -c "insert into storage.objects(bucket_id,name) values ('papers','$A/proj.pdf');" >/dev/null
+check authenticated $C error "outsiders cannot add papers to a project"     "select public.share_to_project('$PJ3','c',array['doi:10.1/v'],'{}');"
+check authenticated $B error "members cannot share someone else's PDF"       "select public.share_to_project('$PJ3','b',array['doi:10.1/v'],'{\"pdf\":{\"path\":\"$A/proj.pdf\"}}');"
+check authenticated $B 0     "B cannot read A's PDF before A shares it"      "select count(*) from storage.objects where name='$A/proj.pdf';"
+check authenticated $A ok    "A adds a paper with notes and PDF"             "select public.share_to_project('$PJ3','a1',array['doi:10.1/v','title:versioned paper'],'{\"title\":\"Versioned paper\",\"notes\":\"A notes\",\"pdf\":{\"path\":\"$A/proj.pdf\"}}');"
+check authenticated $B ok    "B adds the same paper (title only)"            "select public.share_to_project('$PJ3','b1',array['title:versioned paper'],'{\"title\":\"Versioned paper\",\"notes\":\"B notes\"}');"
+check authenticated $B "1|2" "both versions sit on one tile"                 "select count(distinct tile_id)||'|'||count(*) from public.project_shares where project_id='$PJ3';"
+check authenticated $B 1     "member B can read A's shared PDF"              "select count(*) from storage.objects where name='$A/proj.pdf';"
+check authenticated $C 0     "outsiders see no project versions"             "select count(*) from public.project_shares;"
+check authenticated $B 0     "B cannot remove A's version"                   "with d as (delete from public.project_shares where user_id='$A' returning 1) select count(*) from d;"
+for i in 3 4 5 6 7 8 9 10 11; do P -c "insert into public.project_members(project_id,user_id) values ('$PJ3','$(U $i)');" >/dev/null; done
+for i in 3 4 5 6 7 8 9 10; do psql -h 127.0.0.1 -p "$PORT" -U postgres -tAq -c "set role authenticated; select set_config('request.jwt.claim.sub','$(U $i)',false); select public.share_to_project('$PJ3','x$i',array['doi:10.1/v'],'{}');" >/dev/null; done
+check authenticated $A 10    "ten people have added the paper"               "select count(distinct user_id) from public.project_shares where project_id='$PJ3';"
+check authenticated "$(U 11)" error "an 11th version is refused"            "select public.share_to_project('$PJ3','y',array['doi:10.1/v'],'{}');"
+check authenticated $A ok    "an existing member can still refresh theirs"   "select public.share_to_project('$PJ3','a1',array['doi:10.1/v'],'{\"title\":\"Versioned paper\"}');"
+check authenticated $B 0     "re-sharing without the PDF ends B's access"    "select count(*) from storage.objects where name='$A/proj.pdf';"
+check authenticated $B 1     "B leaves the project"                          "with d as (delete from public.project_members where project_id='$PJ3' and user_id='$B' returning 1) select count(*) from d;"
+check authenticated $A 0     "leaving removes B's versions"                  "select count(*) from public.project_shares where user_id='$B';"
+check authenticated $A 1     "the owner can take down a version"             "with d as (delete from public.project_shares where user_id='$(U 3)' returning 1) select count(*) from d;"
 echo; [[ $fails == 0 ]] && echo "All RLS checks passed." || { echo "$fails RLS check(s) failed."; exit 1; }

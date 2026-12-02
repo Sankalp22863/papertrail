@@ -221,14 +221,15 @@ function SharedTile({tile,me,profile,library,busy,onView,onAdd,onUnshare,onTakeD
  </article>;
 }
 
-function VersionModal({version,profile,mine,onClose}){
+/** One person's version of a paper: who, summary, ratings, notes, and their annotated PDF. */
+export function VersionBody({version,profile,mine}){
  const p=version.paper||{};
  const [pdfError,setPdfError]=useState(''),[opening,setOpening]=useState(false);
  // Members get a short-lived signed link; storage rules allow it only while the PDF is shared with their group.
  async function openPdf(){setOpening(true);setPdfError('');try{const url=await pdfUrl({id:p.pdf.path,local:false});const a=document.createElement('a');a.href=url;a.target='_blank';a.rel='noopener noreferrer';a.click();}catch(e){setPdfError(e.message||'Could not open the PDF.');}finally{setOpening(false);}}
- return <Modal title={mine?'Your shared version':`${displayName(profile)}'s version`} wide onClose={onClose}><div className="modal-body detail">
+ return <div className="version-body">
   <div className="version-by"><Avatar profile={profile} id={version.user_id} size={36}/><span><strong>{mine?'You':displayName(profile)}</strong><small>shared {when(version.shared_at)} · {p.status||'To read'}</small></span></div>
-  <div className="paper-meta">{p.venue} · {p.year}</div><h2>{p.title}</h2><p>{shortAuthors(p.authors||'')}</p>
+  <div className="paper-meta">{[p.venue,p.year].filter(Boolean).join(' · ')}</div><h2>{p.title}</h2><p>{shortAuthors(p.authors||'')}</p>
   {p.topics?.length>0&&<div className="tags">{p.topics.map(t=><span key={t} className="tag blue">{t}</span>)}</div>}
   {(p.pdf||safeUrl(p.url))&&<div className="detail-actions">{p.pdf&&<button disabled={opening} onClick={openPdf}><FileText size={15}/>{opening?'Opening…':'Open annotated PDF'}</button>}{safeUrl(p.url)&&<a className="button" href={safeUrl(p.url)} target="_blank" rel="noreferrer">Original paper <ArrowUpRight size={15}/></a>}</div>}
   {pdfError&&<div className="alert error" role="alert">{pdfError}</div>}
@@ -238,7 +239,10 @@ function VersionModal({version,profile,mine,onClose}){
   {p.ratings&&Object.keys(p.ratings).length>0&&<div className="my-ratings"><span className="community-label">{mine?'your':`${displayName(profile)}'s`} relevance ratings</span>{Object.entries(p.ratings).map(([t,n])=><span key={t} className="community-row"><span className="community-topic">{t}</span><StarRow value={n}/><b>{n}/5</b></span>)}</div>}
   {p.notes&&<section className="paper-abstract shared-notes"><h3>{mine?'Your':`${displayName(profile)}'s`} reading notes</h3><p className="preserve">{p.notes}</p></section>}
   <p className="muted small">{mine?'You shared':'Shared'} {includeText({notes:!!p.notes,pdf:!!p.pdf,ratings:!!(p.ratings&&Object.keys(p.ratings).length)})}.</p>
- </div></Modal>;
+ </div>;
+}
+function VersionModal({version,profile,mine,onClose}){
+ return <Modal title={mine?'Your shared version':`${displayName(profile)}'s version`} wide onClose={onClose}><div className="modal-body detail"><VersionBody version={version} profile={profile} mine={mine}/></div></Modal>;
 }
 
 /** Pick which groups a library paper is shared with. */
@@ -247,7 +251,7 @@ function ConfirmUnshare({what,where,onCancel,onConfirm}){
  return <Modal title="Unshare this paper?" onClose={onCancel}><div className="modal-body"><p>Remove “{what}” from “{where}”? Members lose access to your notes and PDF for it. Your own library is not affected.</p><div className="modal-actions"><button onClick={onCancel}>Keep sharing</button><button className="danger" onClick={onConfirm}>Unshare</button></div></div></Modal>;
 }
 /** What goes along with the summary: both ticked by default. */
-function ShareOptions({value,onChange,pdfAvailable=true,note}){
+export function ShareOptions({value,onChange,pdfAvailable=true,note}){
  const set=(k,v)=>onChange({...value,[k]:v});
  return <fieldset className="share-options"><legend>Share with the summary</legend>
   <label className={value.pdf&&pdfAvailable?'picker-row on':'picker-row'}><input type="checkbox" checked={value.pdf&&pdfAvailable} disabled={!pdfAvailable} onChange={e=>set('pdf',e.target.checked)}/><span><strong><FileText size={13}/> Annotated PDF</strong><small>{pdfAvailable?'Members can open your annotated PDF.':'No uploaded PDF on this paper yet.'}</small></span></label>
@@ -298,19 +302,21 @@ export function AccountDetails({user,stats,onSignOut,onFriends}){
  const mine=social.profiles.find(p=>p.id===user.id);
  const profile={id:user.id,email:user.email,display_name:mine?.display_name||meta.full_name||meta.name||'',avatar_url:mine?.avatar_url||meta.avatar_url||meta.picture||'',handle:mine?.handle};
  const {friends}=friendLists(social.friendships,user.id);
- const provider=user.app_metadata?.provider;
+ // An account can have several sign-in methods (e.g. created with email, later linked to Google).
+ const providers=[...new Set([...(user.app_metadata?.providers||[]),user.app_metadata?.provider].filter(Boolean))].sort((a,b)=>(b==='google')-(a==='google'));
+ const providerName=p=>({google:'Google',email:'email'}[p]||p);
  const date=iso=>iso?new Date(iso).toLocaleDateString(undefined,{year:'numeric',month:'short',day:'numeric'}):'—';
  const numbers=[['papers',stats.papers],['read',stats.read],['projects',stats.projects],['friends',social.loading||social.error?'—':friends.length],['groups',social.loading||social.error?'—':social.groups.length]];
  return <div className="account">
   <div className="account-head"><Avatar profile={profile} size={56}/><div><strong>{displayName(profile)}</strong><span>{user.email}</span></div></div>
   <dl className="account-rows">
    <div><dt>User ID</dt><dd>{profile.handle?<><code>@{profile.handle}</code><button className="text-button" onClick={()=>navigator.clipboard?.writeText(profile.handle).then(()=>{setCopied(true);setTimeout(()=>setCopied(false),1500);}).catch(()=>{})}>{copied?<><Check size={13}/>Copied</>:'Copy'}</button></>:<span className="muted">{social.loading?'loading…':'not set up yet'}</span>}</dd></div>
-   <div><dt>Signed in with</dt><dd>{provider==='google'?'Google':provider||'email'}</dd></div>
+   <div><dt>Signed in with</dt><dd>{providers.length?providers.map(providerName).join(' and '):'email'}</dd></div>
    <div><dt>Member since</dt><dd>{date(user.created_at)}</dd></div>
    <div><dt>Last sign-in</dt><dd>{date(user.last_sign_in_at)}</dd></div>
   </dl>
   <ul className="account-stats" aria-label="Your workspace">{numbers.map(([label,value])=><li key={label}><strong>{value}</strong><span>{label}</span></li>)}</ul>
-  <p className="muted small">Your library, notes, projects, and PDFs are private to this account. Friends see only your name, photo, user ID, and the papers you share with a group.</p>
+  <p className="muted small">Your library, notes, projects, and PDFs are private to this account. Friends see only your name, photo, user ID, and the papers you share with a group or project.</p>
   <div className="modal-actions"><button onClick={onFriends}><UserPlus size={15}/>Friends & user ID</button><button className="danger" onClick={onSignOut}><LogOut size={15}/>Sign out</button></div>
  </div>;
 }
@@ -368,5 +374,26 @@ export function InviteDialog({kind,target=null,targetName='',inviterName,onClose
   {pending.length>0&&<><h3>Waiting to be accepted</h3><ul className="share-list">{pending.map(inv=><li key={inv.id}><span><strong>{inv.email}</strong><small>{inv.emailed_at?'emailed':'not emailed yet'} · expires {date(inv.expires_at)}</small></span>
    <span className="share-buttons"><button onClick={()=>copy(inv)} aria-label={`Copy invite link for ${inv.email}`}>{copied===inv.id?'Copied':'Copy link'}</button><a className="button" href={mailto(inv)} aria-label={`Email ${inv.email} from your email app`}>Email app</a><button className="danger" aria-label={`Cancel invite for ${inv.email}`} onClick={async()=>{try{await cancelInvite(inv.id);await load();}catch(err){setError(err.message);}}}>Cancel</button></span></li>)}</ul></>}
   <div className="modal-actions"><button onClick={onClose} disabled={busy}>Done</button></div>
+ </div></Modal>;
+}
+
+/**
+ * A paper several people added (in a shared project): pick a person to read their version.
+ * Mirrors group tiles, including the 10-version cap.
+ */
+export function PaperVersionsModal({tile,me,profile,library,where='this project',onClose,onOpenPaper,onAddPaper,onRemoveMine,onTakeDown}){
+ const [pick,setPick]=useState(tile.versions[0].user_id),[confirm,setConfirm]=useState(null);
+ const v=tile.versions.find(x=>x.user_id===pick)||tile.versions[0],p=v.paper||{},mine=v.user_id===me;
+ const own=library.find(x=>String(x.id)===String(v.paper_id)&&mine)||(v.paper_keys||[]).length&&library.find(x=>shareKeys(x).some(k=>(v.paper_keys||[]).includes(k)));
+ return <Modal title={p.title||'Paper'} wide onClose={onClose}><div className="modal-body detail">
+  <div className="sharer-head"><div className="sharer-strip" role="tablist" aria-label="People who added this paper">{tile.versions.map(x=><button key={x.user_id} role="tab" aria-selected={x.user_id===v.user_id} aria-label={`${x.user_id===me?'Your':`${displayName(profile(x.user_id))}'s`} version`} className={x.user_id===v.user_id?'sharer active':'sharer'} onClick={()=>setPick(x.user_id)}><Avatar profile={profile(x.user_id)} id={x.user_id} size={34}/></button>)}</div><span className="sharer-count" title={`Up to ${MAX_SHARERS} people can add one paper`}>{tile.versions.length}/{MAX_SHARERS} {tile.versions.length===1?'version':'versions'}</span></div>
+  <VersionBody version={v} profile={profile(v.user_id)} mine={mine}/>
+  <div className="modal-actions version-actions">
+   {own?<button onClick={()=>onOpenPaper(own)}><BookOpen size={15}/>{mine?'Open my notes':'Open my copy'}</button>:<button onClick={()=>onAddPaper(p)}><Plus size={15}/>Add to my library</button>}
+   {mine&&<button className="danger" onClick={()=>setConfirm('mine')}>Remove my version</button>}
+   {!mine&&onTakeDown&&<button className="danger" onClick={()=>setConfirm('other')}>Take down</button>}
+   <button onClick={onClose}>Done</button>
+  </div>
+  {confirm&&<Modal title={confirm==='mine'?'Remove your version?':'Take down this version?'} onClose={()=>setConfirm(null)}><div className="modal-body"><p>{confirm==='mine'?`Remove your version of “${p.title}” from ${where}? Members lose access to your notes and PDF for it.`:`Remove ${displayName(profile(v.user_id))}'s version of “${p.title}” from ${where}? Their own library is not affected.`}</p><div className="modal-actions"><button onClick={()=>setConfirm(null)}>Cancel</button><button className="danger" onClick={async()=>{const which=confirm;setConfirm(null);await (which==='mine'?onRemoveMine(v):onTakeDown(v));onClose();}}>{confirm==='mine'?'Remove':'Take down'}</button></div></div></Modal>}
  </div></Modal>;
 }

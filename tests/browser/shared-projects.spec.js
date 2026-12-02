@@ -13,7 +13,11 @@ async function setup(page){
  const solo=newProject({title:'Solo idea',templateId:'blank'});solo.paperIds=['lib-1'];
  const team=newProject({title:'Team study',templateId:'course-project'});
  const {id:_,...teamData}=team;
- const db={row:{id:'sp1',owner_id:me,data:{...teamData,paperRefs:[{keys:['arxiv:2205.14135'],title:'FlashAttention',authors:'Tri Dao et al.',year:'2022',url:'https://arxiv.org/abs/2205.14135'}]},version:2,updated_at:'2026-11-30T00:00:00Z',updated_by:ada},members:[me,ada],saves:[],calls:[],clashOnce:true};
+ const db={row:{id:'sp1',owner_id:me,data:{...teamData,paperRefs:[{keys:['arxiv:2205.14135'],title:'FlashAttention',authors:'Tri Dao et al.',year:'2022',url:'https://arxiv.org/abs/2205.14135'}]},version:2,updated_at:'2026-11-30T00:00:00Z',updated_by:ada},members:[me,ada],saves:[],calls:[],clashOnce:true,deletes:[],
+  versions:[
+   {project_id:'sp1',user_id:ada,tile_id:'tA',paper_id:'ada-1',paper_keys:['arxiv:1706.03762'],shared_at:'2026-11-29T00:00:00Z',paper:{title:'Attention Is All You Need',authors:'Ashish Vaswani et al.',year:'2017',status:'Read',takeaway:'Ada: attention replaces recurrence.',notes:'Ada notes: compare with RNN baselines.',ratings:{Memory:4},pdf:{path:`${ada}/attn.pdf`,name:'attn.pdf'},include:{notes:true,pdf:true,ratings:true}}},
+   {project_id:'sp1',user_id:me,tile_id:'tA',paper_id:'lib-1',paper_keys:['arxiv:1706.03762','title:attention is all you need'],shared_at:'2026-11-30T00:00:00Z',paper:{title:'Attention Is All You Need',takeaway:'My takeaway.',notes:'',include:{notes:true,pdf:true,ratings:true}}},
+  ]};
  await page.route(base+'/**',async route=>{
   const url=decodeURIComponent(route.request().url()),body=()=>route.request().postDataJSON();
   if(url.includes('/auth/v1/user'))return route.fulfill({json:user});
@@ -27,6 +31,7 @@ async function setup(page){
    if(fn==='add_project_member'){db.members.push(body().friend);return route.fulfill({json:null});}
    if(fn==='create_shared_project')return route.fulfill({json:'sp2'});
    return route.fulfill({json:null});}
+  if(url.includes('/rest/v1/project_shares')){if(route.request().method()==='DELETE'){db.deletes.push(url);return route.fulfill({json:[]});}const uid=url.match(/user_id=eq\.([0-9a-f-]+)/)?.[1];return route.fulfill({json:uid?db.versions.filter(v=>v.user_id===uid):db.versions});}
   if(url.includes('/rest/v1/shared_projects'))return route.fulfill({json:[db.row]});
   if(url.includes('/rest/v1/project_members'))return route.fulfill({json:db.members.map(user_id=>({project_id:'sp1',user_id}))});
   if(url.includes('/rest/v1/profiles'))return route.fulfill({json:profiles});
@@ -87,4 +92,40 @@ test('shared projects: members, papers from friends, clash-safe saves, and shari
  expect(created).not.toHaveProperty('paperIds');
  expect(JSON.stringify(created)).not.toContain('PRIVATE');
  expect(errors).toEqual([]);
+});
+test('a paper several members added shows one row; pick a person to read their version',async({page})=>{
+ const {db}=await setup(page);
+ await page.goto('/');
+ await page.getByRole('button',{name:'Projects',exact:true}).click();
+ await page.getByRole('tab',{name:/Team study/}).click();
+ const row=page.getByRole('button',{name:'Attention Is All You Need: 2 versions'});
+ await expect(row).toContainText('2/10 versions');
+ await expect(page.locator('.related.not-mine')).toContainText('FlashAttention'); // older reference still shown
+ await row.click();
+ const modal=page.getByRole('dialog',{name:'Attention Is All You Need'});
+ const strip=modal.getByRole('tablist',{name:'People who added this paper'});
+ await expect(strip.getByRole('tab')).toHaveCount(2);
+ await expect(strip.getByRole('tab').first()).toHaveAccessibleName('Your version');
+ await expect(modal).toContainText('My takeaway.');
+ await strip.getByRole('tab',{name:"Ada Lovelace's version"}).click();
+ await expect(modal).toContainText('Ada notes: compare with RNN baselines.');
+ await expect(strip.getByRole('tab',{name:"Ada Lovelace's version"})).toHaveAttribute('aria-selected','true');
+ await expect(strip.getByRole('tab',{name:'Your version'})).toHaveAttribute('aria-selected','false');
+ await page.mouse.move(0,0);
+ await expect(modal).toContainText("Ada Lovelace's relevance ratings");
+ await expect(modal.getByRole('button',{name:'Open annotated PDF'})).toBeVisible();
+ await expect(modal.getByRole('button',{name:'Open my copy'})).toBeVisible();
+ await expect(modal.getByRole('button',{name:'Take down'})).toBeVisible(); // I own the project
+ await page.screenshot({path:'test-results/project-versions.png'});
+ await strip.getByRole('tab',{name:'Your version'}).click();
+ await modal.getByRole('button',{name:'Remove my version'}).click();
+ await page.getByRole('dialog',{name:'Remove your version?'}).getByRole('button',{name:'Remove'}).click();
+ await expect.poll(()=>db.deletes.length).toBe(1);
+ expect(db.deletes[0]).toContain(`user_id=eq.${me}`);
+ // Choosing papers in a shared project uses the share checklist; my paper starts ticked.
+ await page.getByRole('button',{name:'Choose papers'}).click();
+ const pick=page.getByRole('dialog',{name:'Papers in this project'});
+ await expect(pick.getByRole('checkbox',{name:/Annotated PDF/})).toBeChecked();
+ await expect(pick.getByRole('checkbox',{name:/Personal notes/})).toBeChecked();
+ await expect(pick.getByRole('checkbox',{name:/Attention Is All You Need/})).toBeChecked();
 });

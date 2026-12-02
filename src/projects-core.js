@@ -68,7 +68,7 @@ export const projectPapers = (project, papers) => {
 /** Projects that include this library paper: by id (private projects) or by DOI/arXiv/title match (shared ones). */
 export function projectsForPaper(paper, projects) {
   const keys = new Set(paperKeys(paper));
-  return projects.filter(p => (p.paperIds || []).includes(paper.id) || (p.paperRefs || []).some(r => (r.keys || []).some(k => keys.has(k))));
+  return projects.filter(p => (p.paperIds || []).includes(paper.id) || (p.paperRefs || []).some(r => (r.keys || []).some(k => keys.has(k))) || (p.shareKeys || []).some(k => keys.has(k)));
 }
 /** What a shared project stores about a paper, so every member can see it. */
 export function paperRef(paper) {
@@ -109,9 +109,9 @@ export function sharedData(project) {
  * A dated record of the project. Stage, tasks, and paper counts are copied by value,
  * so later edits to the project never rewrite earlier snapshots.
  */
-export function captureSnapshot(project, papers, {title = '', sections = {}, links = []} = {}, now = new Date().toISOString()) {
+export function captureSnapshot(project, papers, {title = '', sections = {}, links = []} = {}, now = new Date().toISOString(), entries = null) {
   const progress = projectProgress(project);
-  const linked = projectPaperEntries(project, papers);
+  const linked = entries || projectPaperEntries(project, papers);
   return {
     id: uid(), at: now, title: String(title).trim(),
     sections: Object.fromEntries(SNAPSHOT_SECTIONS.map(([key]) => [key, String(sections[key] || '').trim()])),

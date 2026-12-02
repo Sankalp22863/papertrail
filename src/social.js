@@ -67,13 +67,19 @@ export async function sharePaper(groupId, paper, include = SHARE_ALL) {
 export async function unshare(groupId, userId, tileId) {
   check(await cloud.from('group_shares').delete().eq('group_id', groupId).eq('user_id', userId).eq('tile_id', tileId));
 }
-/** Keep my shared snapshots in step with my library: refresh edited papers, remove deleted ones. */
+/** Keep my shared snapshots (in groups and shared projects) in step with my library: refresh edited papers, remove deleted ones. */
 export async function syncShares(papers, user) {
   const mine = list(check(await cloud.from('group_shares').select('group_id,tile_id,paper_id,paper_keys,paper').eq('user_id', user.id)));
   const {remove, update} = shareChanges(mine, papers);
   for (const row of remove) await unshare(row.group_id, user.id, row.tile_id);
   for (const {row, paper, include} of update) await sharePaper(row.group_id, paper, include);
-  return remove.length + update.length;
+  let inProjects = [];
+  try { inProjects = list(check(await cloud.from('project_shares').select('project_id,tile_id,paper_id,paper_keys,paper').eq('user_id', user.id))); }
+  catch (e) { if (e.message !== GROUPS_SETUP) throw e; } // project versions not set up yet
+  const projectChanges = shareChanges(inProjects, papers);
+  for (const row of projectChanges.remove) await unshareFromProject(row.project_id, user.id, row.tile_id);
+  for (const {row, paper, include} of projectChanges.update) await shareToProject(row.project_id, paper, include);
+  return remove.length + update.length + projectChanges.remove.length + projectChanges.update.length;
 }
 
 // Shared projects (see supabase/groups.sql). A project's document is stored whole; saves carry the
@@ -85,7 +91,21 @@ export async function loadSharedProjects() {
     cloud.from('shared_projects').select('id,owner_id,data,version,updated_at,updated_by').order('updated_at', {ascending: false}),
     cloud.from('project_members').select('project_id,user_id,added_at').order('added_at'),
   ].map(p => p.then(check)));
-  return list(rows).map(r => asProject(r, list(members)));
+  // Paper keys of every member's version, so library cards can show project tags.
+  let versions = [];
+  try { versions = list(check(await cloud.from('project_shares').select('project_id,paper_keys'))); } catch { /* not set up yet */ }
+  return list(rows).map(r => ({...asProject(r, list(members)), shareKeys: versions.filter(v => v.project_id === r.id).flatMap(v => v.paper_keys)}));
+}
+// Each member's own version of a paper in a shared project (see supabase/groups.sql, project_shares).
+const VERSION_COLUMNS = 'project_id,user_id,tile_id,paper_id,paper_keys,paper,shared_at';
+export async function loadProjectShares(projectId) { return list(check(await cloud.from('project_shares').select(VERSION_COLUMNS).eq('project_id', projectId))); }
+export async function shareToProject(projectId, paper, include = SHARE_ALL) {
+  const keys = shareKeys(paper);
+  if (!keys.length) throw new Error('Add a DOI, arXiv link, or a longer title before adding this paper.');
+  return check(await cloud.rpc('share_to_project', {target: projectId, library_paper_id: String(paper.id), keys, snapshot: shareSnapshot(paper, include)}));
+}
+export async function unshareFromProject(projectId, userId, tileId) {
+  check(await cloud.from('project_shares').delete().eq('project_id', projectId).eq('user_id', userId).eq('tile_id', tileId));
 }
 export async function loadSharedProject(id) {
   const [rows, members] = await Promise.all([

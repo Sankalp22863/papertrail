@@ -586,7 +586,7 @@ input[type=file]::file-selector-button { font: inherit; background: var(--panel-
 .sharer-head { display: flex; align-items: center; gap: 10px; margin-bottom: 12px }
 /* Up to 10 circles; scrolls sideways when they don't fit */
 .sharer-strip { display: flex; gap: 6px; overflow-x: auto; overscroll-behavior-x: contain; scroll-snap-type: x proximity; padding: 3px; flex: 1; min-width: 0; scrollbar-width: thin; scrollbar-color: var(--border-strong) transparent }
-.sharer { flex: none; padding: 0; border: 0; border-radius: 50%; background: transparent; scroll-snap-align: start; opacity: .55; transition: opacity .15s, box-shadow .15s }
+.sharer { flex: none; padding: 0; border: 0; border-radius: 50%; background: transparent; scroll-snap-align: start; opacity: .55 }
 .sharer:hover { background: transparent; opacity: .9 }
 .sharer.active { opacity: 1; box-shadow: 0 0 0 2px var(--bg), 0 0 0 3px var(--accent) }
 .sharer-count { font-size: 11px; color: var(--faint); white-space: nowrap }
@@ -890,3 +890,10 @@ input[type=file]::file-selector-button { font: inherit; background: var(--panel-
 .profile-text { display: flex; flex-direction: column; min-width: 0; text-align: left }
 .profile-text strong { overflow: hidden; text-overflow: ellipsis; white-space: nowrap }
 .profile-text small { font-size: 10px; color: var(--faint); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 150px }
+/* Shared project paper versions */
+.version-row { display: flex; justify-content: space-between; align-items: center; gap: 10px; width: 100% }
+.version-row > span:first-child { display: flex; flex-direction: column; gap: 2px; min-width: 0; text-align: left }
+.version-row .stacked { flex: none }
+.project-tiles + .project-papers { margin-top: 6px }
+.version-body { display: flex; flex-direction: column }
+.version-actions { justify-content: flex-end; flex-wrap: wrap }

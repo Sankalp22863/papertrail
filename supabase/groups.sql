@@ -16,6 +16,8 @@
 --  * Email invites: anyone can invite a friend; group admins invite to their group; project owners
 --    to their shared project. An invite works once, for 7 days, and only for the invited email
 --    address; accepting it also makes the two people friends. At most 20 invites per person per day.
+--  * Shared projects hold each member's own version of a paper (project_shares), like group tiles:
+--    at most 10 people per paper, PDFs readable by members only while shared there.
 --  * Groups may have a meeting time (weekly or one-time, in a time zone), set only by admins.
 --  * Every account gets a unique user ID (e.g. ada_4821) that friends can use instead of an email.
 
@@ -579,3 +581,72 @@ begin
 end $$;
 revoke all on function public.set_group_meeting(uuid, jsonb) from public, anon, authenticated;
 grant execute on function public.set_group_meeting(uuid, jsonb) to authenticated;
+
+-- ===== Paper versions in shared projects (like group_shares) =====
+create table if not exists public.project_shares (
+  project_id uuid not null references public.shared_projects(id) on delete cascade,
+  user_id uuid not null references auth.users(id) on delete cascade,
+  tile_id uuid not null,
+  paper_id text not null check (char_length(paper_id) between 1 and 100),
+  paper_keys text[] not null check (cardinality(paper_keys) between 1 and 3),
+  paper jsonb not null check (jsonb_typeof(paper) = 'object' and pg_column_size(paper) < 32000),
+  shared_at timestamptz not null default now(),
+  primary key (project_id, user_id, tile_id)
+);
+create index if not exists project_shares_tile on public.project_shares (project_id, tile_id);
+create index if not exists project_shares_pdf on public.project_shares ((paper->'pdf'->>'path'));
+alter table public.project_shares enable row level security;
+revoke all on public.project_shares from anon, authenticated;
+grant select, delete on public.project_shares to authenticated;
+drop policy if exists "Members see project shares" on public.project_shares;
+drop policy if exists "Unshare own or as project owner" on public.project_shares;
+create policy "Members see project shares" on public.project_shares for select to authenticated using (public.is_project_member(project_id));
+create policy "Unshare own or as project owner" on public.project_shares for delete to authenticated using (
+  user_id = (select auth.uid()) or public.is_project_owner(project_id));
+
+-- Adds (or refreshes) my version of a paper in a shared project. Same rules as share_paper for groups.
+create or replace function public.share_to_project(target uuid, library_paper_id text, keys text[], snapshot jsonb) returns uuid
+language plpgsql security definer set search_path = '' as $$
+declare me uuid := auth.uid(); tile uuid; sharers int;
+begin
+  if me is null then raise exception 'Sign in to add papers.'; end if;
+  if not public.is_project_member(target) then raise exception 'You are not a member of this project.'; end if;
+  keys := array(select distinct k from unnest(keys) k where char_length(k) between 5 and 300);
+  if cardinality(keys) = 0 then raise exception 'Add a DOI, arXiv link, or a longer title before adding this paper.'; end if;
+  if snapshot ? 'pdf' and coalesce(snapshot->'pdf'->>'path', '') not like me::text || '/%' then
+    raise exception 'You can only share your own annotated PDF.';
+  end if;
+  perform pg_advisory_xact_lock(hashtextextended('project:' || target::text, 0));
+  select s.tile_id into tile from public.project_shares s
+    where s.project_id = target and s.user_id <> me and s.paper_keys && keys order by s.shared_at limit 1;
+  delete from public.project_shares s where s.project_id = target and s.user_id = me and (s.paper_id = library_paper_id or s.paper_keys && keys);
+  if tile is null then tile := gen_random_uuid(); end if;
+  select count(distinct s.user_id) into sharers from public.project_shares s where s.project_id = target and s.tile_id = tile;
+  if sharers >= 10 then raise exception 'Already added by 10 people in this project, the most one paper can have.'; end if;
+  insert into public.project_shares (project_id, user_id, tile_id, paper_id, paper_keys, paper) values (target, me, tile, library_paper_id, keys, snapshot);
+  return tile;
+end $$;
+revoke all on function public.share_to_project(uuid, text, text[], jsonb) from public, anon, authenticated;
+grant execute on function public.share_to_project(uuid, text, text[], jsonb) to authenticated;
+
+-- Leaving or being removed from a project takes your versions out of it.
+create or replace function public.drop_project_member_shares() returns trigger
+language plpgsql security definer set search_path = '' as $$
+begin
+  delete from public.project_shares where project_id = old.project_id and user_id = old.user_id;
+  return old;
+end $$;
+revoke all on function public.drop_project_member_shares() from public, anon, authenticated;
+drop trigger if exists drop_project_member_shares on public.project_members;
+create trigger drop_project_member_shares after delete on public.project_members for each row execute function public.drop_project_member_shares();
+
+-- Shared PDFs are readable from group shares (above) and from project versions.
+create or replace function public.can_read_shared_pdf(object_name text) returns boolean
+language sql stable security definer set search_path = '' as $$
+  select exists (select 1 from public.group_shares s
+      join public.reading_group_members m on m.group_id = s.group_id and m.user_id = auth.uid()
+      where s.paper->'pdf'->>'path' = object_name)
+    or exists (select 1 from public.project_shares s
+      join public.project_members m on m.project_id = s.project_id and m.user_id = auth.uid()
+      where s.paper->'pdf'->>'path' = object_name);
+$$;
