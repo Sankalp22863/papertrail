@@ -1,11 +1,11 @@
 import React, {useCallback, useEffect, useMemo, useRef, useState} from 'react';
 import {Users, UserPlus, Check, X, Plus, Trash2, LogOut, Share2, ArrowUpRight, RefreshCw, BookOpen, Clock, Crown, Info, Mail, Search, FilePlus, FileText, NotebookPen, Star, ShieldCheck, ShieldPlus, ShieldMinus} from 'lucide-react';
-import {Modal, Points, RenameField} from './ui';
+import {Modal, Points, RenameField, usePage, ShowMore} from './ui';
 import {MeetingSummary, MeetingEditor} from './Meeting';
 import {nextMeeting, describeMeeting} from './meeting-core';
 import {suggestLike, tileDocs, percent} from './similarity';
 import {paperMatches} from './projects-core';
-import {Layers} from 'lucide-react';
+import {Layers, ArrowLeft} from 'lucide-react';
 import {pdfUrl} from './storage';
 import {PaperPicker} from './PaperPicker';
 import {inviteEmail, inviteWhat} from '../supabase/functions/_shared/invite-email.js';
@@ -110,9 +110,11 @@ export function GroupsPage({user,library,onAddPaper,onNewPaper,onLogin,onFriends
  const c=useCircle(user);
  const {social,me,busy,act,profile,friends}=c;
  const [active,setActive]=useState(null),[loaded,setLoaded]=useState({group:null,rows:[]}),[sharesLoading,setSharesLoading]=useState(false);
- const [groupName,setGroupName]=useState(''),[viewing,setViewing]=useState(null),[picking,setPicking]=useState(false),[sharing,setSharing]=useState(null),[layoutChoice,setLayout]=useState(null),[openDeck,setOpenDeck]=useState(null);
+ const [viewing,setViewing]=useState(null),[picking,setPicking]=useState(false),[sharing,setSharing]=useState(null),[layoutChoice,setLayout]=useState(null),[openDeck,setOpenDeck]=useState(null);
  const shareRequest=useRef(0);
- useEffect(()=>{if(openGroup?.id)setActive(openGroup.id);},[openGroup]);
+ // On phones the group list and the open group are two screens; this is which one shows (wide screens show both).
+ const [screen,setScreen]=useState('list');
+ useEffect(()=>{if(openGroup?.id){setActive(openGroup.id);setScreen('group');}},[openGroup]);
  // Each group starts on its default view: every tile up to 10 papers, decks by person above that.
  useEffect(()=>{setLayout(null);},[active]);
  const group=social.groups.find(g=>g.id===active)||null;
@@ -135,6 +137,7 @@ export function GroupsPage({user,library,onAddPaper,onNewPaper,onLogin,onFriends
  const [viewPref,setViewPrefState]=useState('auto');
  useEffect(()=>{try{setViewPrefState(viewKey&&localStorage.getItem(viewKey)||'auto');}catch{setViewPrefState('auto');}},[viewKey]);
  const setViewPref=v=>{setViewPrefState(v);setLayout(null);try{localStorage.setItem(viewKey,v);}catch{/* private mode */}};
+ const [tilesShown,moreTiles]=usePage(`${active}|${layoutChoice}`);
  if(c.gate)return <Gate gate={c.gate} onLogin={onLogin}/>;
  const tiles=buildTiles(shares,me);
  const decksOnly=tiles.length>DECKS_ONLY_THRESHOLD;
@@ -146,20 +149,18 @@ export function GroupsPage({user,library,onAddPaper,onNewPaper,onLogin,onFriends
  const candidates=library.filter(p=>!p.sample&&shareKeys(p).length&&!shareKeys(p).some(k=>inGroup.has(k)));
  const ideas=suggestLike(groupDocs,candidates,3);
  const similar=new Map(suggestLike(groupDocs,library.filter(p=>!p.sample),Infinity).map(x=>[x.paper.id,x.score]));
- return <div className="groups-split">
+ return <div className={`groups-split ${screen==="group"?"mobile-group":"mobile-list"}`}>
   <aside className="group-list goal-panel" aria-label="Your groups">
    <div className="panel-title"><span><Users size={15}/>groups [{social.groups.length}]</span><button className="icon-button" aria-label="Refresh groups" onClick={()=>act(async()=>{await reloadShares();})}><RefreshCw size={15}/></button></div>
-   <form className="inline-form" onSubmit={e=>{e.preventDefault();const n=groupName.trim();if(!n)return;act(async()=>{const id=await createGroup(n);setGroupName('');setActive(id);return `Created “${n}”. Add friends to it on the right.`;});}}>
-    <input aria-label="New group name" placeholder="new group name" maxLength={60} value={groupName} onChange={e=>setGroupName(e.target.value)}/>
-    <button className="primary" aria-label="Create group" disabled={busy||!groupName.trim()} type="submit"><Plus size={15}/></button>
-   </form>
-   {social.groups.length?<ul className="group-items" role="tablist" aria-orientation="vertical">{social.groups.map(g=>{const ids=membersOf(g.id);return <li key={g.id}><button role="tab" aria-selected={g.id===active} className={g.id===active?'group-item chosen':'group-item'} onClick={()=>setActive(g.id)}>
+   <button className="primary new-group-button" disabled={busy} onClick={()=>setPicking('new')}><Plus size={15}/>New group</button>
+   {social.groups.length?<ul className="group-items" role="tablist" aria-orientation="vertical">{social.groups.map(g=>{const ids=membersOf(g.id);return <li key={g.id}><button role="tab" aria-selected={g.id===active} className={g.id===active?'group-item chosen':'group-item'} onClick={()=>{setActive(g.id);setScreen('group');window.scrollTo?.(0,0);}}>
     <span className="group-item-name">{g.name}{g.owner_id===me&&<Crown size={12} aria-label="you own this group"/>}</span>
     <span className="group-item-meta"><span className="stacked">{ids.slice(0,4).map(id=><Avatar key={id} profile={profile(id)} size={22}/>)}</span><small>{ids.length} {ids.length===1?'member':'members'} · you're {roleLabel(me,g.owner_id,rolesOf(g.id))}</small></span>
     {(()=>{const start=nextMeeting(g.meeting);return start&&<span className="meeting-chip"><Clock size={11}/>{describeMeeting(g.meeting,start)}</span>;})()}
-   </button></li>;})}</ul>:<p className="muted small">No groups yet. Name one above to start.</p>}
+   </button></li>;})}</ul>:<p className="muted small">No groups yet. Use New group to start one.</p>}
   </aside>
   <section className="group-view">
+   <button className="mobile-back text-button" onClick={()=>setScreen('list')}><ArrowLeft size={15}/>All groups</button>
    <Feedback c={c}/>
    {!group?<div className="empty"><Users/><h3>No group selected</h3><p>Create a group on the left, add friends to it, then share papers from your library with the “Share with a group” button on a paper.</p></div>:<>
     <div className="group-head goal-panel">
@@ -171,11 +172,11 @@ export function GroupsPage({user,library,onAddPaper,onNewPaper,onLogin,onFriends
     </div>
     <div className="section-heading"><h2>shared papers <span>[{tiles.length}]</span></h2>{sharesLoading&&<span className="subtle">loading…</span>}</div>
     {decksOnly&&<p className="muted small">More than {DECKS_ONLY_THRESHOLD} papers: shown by person. Open a deck to search its papers.</p>}{tiles.length>0&&!decksOnly&&<div className="tabs layout-toggle" role="tablist" aria-label="Show shared papers"><button role="tab" aria-selected={layout==='people'} className={layout==='people'?'active':''} onClick={()=>setLayout('people')}><Users size={14}/>By person</button><button role="tab" aria-selected={layout==='all'} className={layout==='all'?'active':''} onClick={()=>setLayout('all')}><Layers size={14}/>All papers</button></div>}
-    {tiles.length>0&&layout==='people'?<div className="deck-grid">{decksByPerson(tiles).map(d=>{const top=d.tiles[0].version.paper||{};return <button key={d.user_id} className="deck-card" aria-label={`${d.user_id===me?'Your':`${name(d.user_id)}'s`} shared papers: ${d.tiles.length}`} onClick={()=>setOpenDeck(d.user_id)}>
+    {tiles.length>0&&layout==='people'?<div className="deck-grid">{decksByPerson(tiles).map(d=>{const top=d.tiles[0].version.paper||{};return <button key={d.user_id} className={`deck-card stack-${Math.min(d.tiles.length,3)}`} aria-label={`${d.user_id===me?'Your':`${name(d.user_id)}'s`} shared papers: ${d.tiles.length}`} onClick={()=>setOpenDeck(d.user_id)}>
       <span className="deck-head"><Avatar profile={profile(d.user_id)} id={d.user_id} size={34}/><span><strong>{d.user_id===me?'You':name(d.user_id)}</strong><small>{d.tiles.length} {d.tiles.length===1?'paper':'papers'}</small></span></span>
       <span className="paper-meta">{[top.venue||'RESEARCH PAPER',top.year].filter(Boolean).join(' · ')}</span><strong className="deck-title">{top.title}</strong><span className="deck-takeaway">{top.takeaway||'No takeaway in this version.'}</span>
       {d.tiles.length>1&&<span className="deck-more">+{d.tiles.length-1} more · open deck</span>}</button>;})}</div>
-     :tiles.length?<div className="paper-grid shared-grid">{tiles.map(t=><SharedTile key={t.id} tile={t} me={me} profile={profile} library={library} busy={busy} onView={setViewing} onAdd={onAddPaper} onUnshare={v=>c.setConfirm({title:'Unshare this paper?',body:`Remove your version of “${v.paper?.title}” from “${group.name}”? Members lose access to your notes and PDF for it. Your own library is not affected.`,label:'Unshare',run:async()=>{await unshare(v.group_id,me,v.tile_id);await reloadShares();return 'Removed your copy from the group.';}})} onTakeDown={admin?v=>c.setConfirm({title:'Take down this version?',body:`Remove ${name(v.user_id)}'s version of “${v.paper?.title}” from “${group.name}”? Their own library is not affected.`,label:'Take down',run:()=>unshare(v.group_id,v.user_id,v.tile_id).then(reloadShares)}):null}/>)}</div>
+     :tiles.length?<><div className="paper-grid shared-grid">{tiles.slice(0,tilesShown).map(t=><SharedTile key={t.id} tile={t} me={me} profile={profile} library={library} busy={busy} onView={setViewing} onAdd={onAddPaper} onUnshare={v=>c.setConfirm({title:'Unshare this paper?',body:`Remove your version of “${v.paper?.title}” from “${group.name}”? Members lose access to your notes and PDF for it. Your own library is not affected.`,label:'Unshare',run:async()=>{await unshare(v.group_id,me,v.tile_id);await reloadShares();return 'Removed your copy from the group.';}})} onTakeDown={admin?v=>c.setConfirm({title:'Take down this version?',body:`Remove ${name(v.user_id)}'s version of “${v.paper?.title}” from “${group.name}”? Their own library is not affected.`,label:'Take down',run:()=>unshare(v.group_id,v.user_id,v.tile_id).then(reloadShares)}):null}/>)}</div><ShowMore shown={tilesShown} total={tiles.length} hint="By person groups them into decks." onMore={moreTiles}/></>
      :!sharesLoading&&<div className="empty"><BookOpen/><h3>Nothing shared yet</h3><p>Open a paper in your library and choose “Share with a group”.</p></div>}
     {ideas.length>0&&<div className="goal-suggest group-suggest"><div className="tiles-label">suggested to share · similar to this group's papers</div><ul>{ideas.map(x=><li key={x.paper.id}><span className="goal-suggest-title"><strong>{x.paper.title}</strong><small><b>{percent(x.score)}</b> match{x.shared.length?` · ${x.shared.join(', ')}`:''}</small></span><button disabled={busy} aria-label={`Share ${x.paper.title}…`} onClick={()=>setSharing(x.paper)}><Share2 size={14}/>Share…</button></li>)}</ul></div>}
    </>}
@@ -203,6 +204,15 @@ export function GroupsPage({user,library,onAddPaper,onNewPaper,onLogin,onFriends
        :<button disabled={busy} onClick={()=>c.setConfirm({title:'Leave group?',body:`Leave “${group.name}”? Papers you shared here are removed from it.`,label:'Leave group',run:()=>removeMember(group.id,me)})}><LogOut size={15}/>Leave group</button>}
      <button onClick={()=>setPicking(false)}>Done</button></div>
   </div></Modal>}
+  {picking==='new'&&<NewGroupDialog friends={friends} profile={profile} onClose={()=>setPicking(false)} onCreate={async({name:n,people,view,meeting})=>{
+   const id=await createGroup(n);
+   if(view!=='auto')try{localStorage.setItem(`papertrail-group-view-${me}-${id}`,view);}catch{/* private mode */}
+   // Add each friend; one that fails doesn't stop the rest, and the group is created either way.
+   const failed=[];for(const f of people){try{await addMember(id,f);}catch{failed.push(displayName(profile(f)));}}
+   await c.refresh();setActive(id);setScreen('group');setPicking(meeting?{meetingFor:id}:false);
+   c.setNotice(`Created “${n}”${people.length-failed.length?` with ${people.length-failed.length} ${people.length-failed.length===1?'friend':'friends'}`:''}.${failed.length?` Could not add ${failed.join(', ')}.`:''}`);
+  }}/>}
+  {picking?.meetingFor&&(()=>{const g=social.groups.find(x=>x.id===picking.meetingFor);return g&&<MeetingEditor title={`Meeting time for ${g.name}`} meeting={g.meeting} onClose={()=>setPicking(false)} onSave={async m=>{await setGroupMeeting(g.id,m);await c.refresh();onMeetingsChanged?.();}}/>;})()}
   {picking==='meeting'&&group&&<MeetingEditor title={`Meeting time for ${group.name}`} meeting={group.meeting} onClose={()=>setPicking(false)} onSave={async m=>{await setGroupMeeting(group.id,m);await c.refresh();onMeetingsChanged?.();}}/>}
   {picking==='invite'&&group&&<InviteDialog kind="group" target={group.id} targetName={group.name} inviterName={displayName(profile(me))} onClose={()=>{setPicking('info');c.refresh();}}/>}
   {picking==='people'&&group&&<FriendPicker title={`Add people to ${group.name}`} what="group" friends={friends} members={members} profile={profile} onClose={()=>setPicking(false)} onAdd={async id=>{await addMember(group.id,id);await c.refresh();}}/>}
@@ -231,7 +241,7 @@ function SharedTile({tile,me,profile,library,busy,onView,onAdd,onUnshare,onTakeD
   <p className="shared-takeaway">{p.takeaway||<span className="muted">No takeaway in this version.</span>}</p>
   {(()=>{const avg=groupRatings(tile.versions);return avg.length>0&&<div className="group-ratings" aria-label="Group ratings"><span className="community-label">group relevance</span>{avg.map(r=><span key={r.category} className="community-row" title={`${r.count} ${r.count===1?'rating':'ratings'}`}><span className="community-topic">{r.category}</span><StarRow value={r.avg}/><b>{r.avg.toFixed(1)}</b><small>({r.count})</small></span>)}</div>;})()}
   {(p.pdf||p.notes)&&<div className="shared-extras">{p.pdf&&<span><FileText size={12}/>annotated PDF</span>}{p.notes&&<span><NotebookPen size={12}/>notes</span>}</div>}
-  <div className="shared-actions"><button onClick={()=>onView(v)}>Read version</button>{owned?<span className="in-library"><Check size={13}/>in your library</span>:<button disabled={busy} onClick={()=>onAdd(p)}><Plus size={14}/>Add to my library</button>}{v.user_id===me&&<button className="danger" disabled={busy} onClick={()=>onUnshare(v)}>Unshare</button>}{v.user_id!==me&&onTakeDown&&<button className="danger" disabled={busy} title="Admins can remove versions from the group" onClick={()=>onTakeDown(v)}>Take down</button>}</div>
+  <div className="shared-actions"><button onClick={()=>onView(v)}>Read version</button>{safeUrl(p.url)&&<a className="button" href={safeUrl(p.url)} target="_blank" rel="noreferrer" aria-label={`Original paper: ${p.title}`}>Original paper <ArrowUpRight size={14}/></a>}{owned?<span className="in-library"><Check size={13}/>in your library</span>:<button disabled={busy} onClick={()=>onAdd(p)}><Plus size={14}/>Add to my library</button>}{v.user_id===me&&<button className="danger" disabled={busy} onClick={()=>onUnshare(v)}>Unshare</button>}{v.user_id!==me&&onTakeDown&&<button className="danger" disabled={busy} title="Admins can remove versions from the group" onClick={()=>onTakeDown(v)}>Take down</button>}</div>
  </article>;
 }
 
@@ -412,14 +422,38 @@ export function PaperVersionsModal({tile,me,profile,library,where='this project'
  </div></Modal>;
 }
 
+/** New group: name, friends to add, my default view, and whether to set a meeting time next. */
+function NewGroupDialog({friends,profile,onCreate,onClose}){
+ const [name,setName]=useState(''),[people,setPeople]=useState(()=>new Set()),[view,setView]=useState('auto'),[meeting,setMeeting]=useState(false),[query,setQuery]=useState(''),[saving,setSaving]=useState(false),[error,setError]=useState('');
+ const q=query.trim().toLowerCase().replace(/^@/,'');
+ const shown=friends.filter(id=>{const p=profile(id);return !q||[displayName(p),p.handle,p.email].filter(Boolean).join(' ').toLowerCase().includes(q);}).sort((a,b)=>displayName(profile(a)).localeCompare(displayName(profile(b))));
+ const toggle=id=>setPeople(prev=>{const next=new Set(prev);next.has(id)?next.delete(id):next.add(id);return next;});
+ async function submit(e){e.preventDefault();const n=name.trim();if(!n){setError('Give the group a name.');return;}setSaving(true);setError('');try{await onCreate({name:n,people:[...people],view,meeting});}catch(err){setError(err.message||'Could not create the group.');setSaving(false);}}
+ return <Modal title="New group" wide onClose={()=>{if(!saving)onClose();}}><form className="modal-body new-group" onSubmit={submit}>
+  {error&&<div className="alert error" role="alert">{error}</div>}
+  <label>Group name<input aria-label="Group name" required maxLength={60} placeholder="e.g. Memory systems reading club" value={name} onChange={e=>setName(e.target.value)} autoFocus/></label>
+  <h3>Members <span className="muted">({people.size} selected · you're the owner and an admin)</span></h3>
+  {friends.length?<>{friends.length>6&&<label className="search"><Search size={16}/><input aria-label="Search friends" placeholder="search by name, @user_id, or email" value={query} onChange={e=>setQuery(e.target.value)}/></label>}
+   <ul className="people picker-people new-group-people">{shown.map(id=>{const p=profile(id);return <li key={id}><label className="picker-check"><input type="checkbox" checked={people.has(id)} onChange={()=>toggle(id)} aria-label={`Add ${displayName(p)}`}/><Avatar profile={p}/><span className="picker-check-text"><strong>{displayName(p)}</strong><small>{p.handle?`@${p.handle}`:p.email||''}</small></span></label></li>;})}</ul>
+   {!shown.length&&<p className="muted small">No friends match that search.</p>}</>
+   :<p className="muted small">You have no friends to add yet. You can invite people by email from Group info once the group exists.</p>}
+  <h3>Default view</h3>
+  <fieldset className="segmented view-pref" aria-label="Default view for shared papers">{[['auto','Automatic'],['all','All papers'],['people','By person']].map(([v,l])=><label key={v} className={view===v?'on':''}><input type="radio" name="new-view-pref" value={v} checked={view===v} onChange={()=>setView(v)}/>{l}</label>)}</fieldset>
+  <p className="muted small">{view==='auto'?`All papers up to ${DECK_THRESHOLD}, by person above that.`:view==='all'?'Every paper as a tile.':'One deck per person.'} Only you see this; change it any time in Group info.</p>
+  <label className="check-row"><input type="checkbox" checked={meeting} onChange={e=>setMeeting(e.target.checked)}/>Set a meeting time next</label>
+  <div className="modal-actions"><button type="button" disabled={saving} onClick={onClose}>Cancel</button><button className="primary" disabled={saving||!name.trim()} type="submit">{saving?'Creating…':<><Plus size={15}/>Create group</>}</button></div>
+ </form></Modal>;
+}
+
 /** One person's deck: their shared papers as tiles, with a search (partial words) and a scrolling grid. */
 function DeckModal({title,deck,render,onClose}){
  const [query,setQuery]=useState('');
  const shown=deck.tiles.filter(x=>paperMatches(versionSearchable(x.version),query));
+ const [pageN,morePage]=usePage(query);
  return <Modal title={`${title} (${deck.tiles.length})`} wide onClose={onClose}><div className="modal-body deck-modal">
   <label className="search"><Search size={16}/><input aria-label="Search these papers" placeholder="search title, authors, venue, topic… (partial words work)" value={query} onChange={e=>setQuery(e.target.value)} autoFocus/></label>
   <p className="muted small">{query?`${shown.length} of ${deck.tiles.length} match`:`${deck.tiles.length} papers, newest first`}</p>
-  <div className="deck-scroll">{shown.length?<div className="paper-grid shared-grid">{shown.map(x=>render(x.tile,x.version.user_id))}</div>:<p className="muted">No papers match “{query}”.</p>}</div>
+  <div className="deck-scroll">{shown.length?<><div className="paper-grid shared-grid">{shown.slice(0,pageN).map(x=>render(x.tile,x.version.user_id))}</div><ShowMore shown={pageN} total={shown.length} hint="Search to find a paper." onMore={morePage}/></>:<p className="muted">No papers match “{query}”.</p>}</div>
   <div className="modal-actions"><button onClick={onClose}>Done</button></div>
  </div></Modal>;
 }

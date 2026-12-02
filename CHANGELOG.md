@@ -13,6 +13,12 @@ papertrail becomes a shared research workspace: friends, reading groups, and pro
 - **Consistent add-papers pop-up** for groups and projects: collapsed sharing choices, partial-word search, already-added papers greyed out, "Add N papers".
 - **Shared papers by person:** one card deck per person (newest paper on top, avatar at the top left), opened in a pop-up with search and a scrolling grid. "By person | All papers" tabs; each reader picks a default view in Group info (automatic = by person above 10 papers); above 25 papers a group is always by person.
 - **Meeting times** show as a two-line dropdown that expands to the clock and its buttons (and opens by itself just before a meeting).
+- **Group paper tiles** link to the original paper ("Original paper ↗") when the version has a link.
+- **Reading goals** are tiles (month, topic, progress, due date); click one to expand its checklist. A new or edited goal opens by itself. The first 10 goals show, with a search for the rest.
+- **New group** opens a pop-up: name, friends to add (searchable), your default view, and an option to set a meeting time next.
+- **Deck stacks** show the count: one card for 1 paper, one card behind for 2, two behind for 3 or more; card contents sit at the top.
+- **Groups on phones:** the group list and the open group are two screens, with "← All groups" to go back.
+- **Long lists** show 20 papers at a time with "Showing the first 20 of N" and Show more: library, goal checklists, the goal and add-papers pickers, group papers and decks, project papers, Discover results, and the "Start from" search.
 - **Groups:** "suggested to share" from your library by similarity to the group's papers; the group's + pop-up sorts by similarity.
 - **Tags:** keyword tags suggested from each paper (the authors' Keywords / Index Terms first, then distinctive phrases of the title and abstract), next to the existing topic suggestions.
 - **Rename:** a pencil to rename groups (admins, in Group info) and projects (owner, in Project settings and the project header).

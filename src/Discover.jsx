@@ -1,6 +1,6 @@
 import React, {useEffect, useRef, useState} from 'react';
 import {Search, Plus, ArrowUpRight, Quote, BookOpenCheck, Sparkles} from 'lucide-react';
-import {CommunityRatings} from './ui';
+import {CommunityRatings, usePage, ShowMore} from './ui';
 import {PaperSearchSelect} from './PaperSearch';
 import {safeUrl} from './research';
 import {cloud} from './storage';
@@ -48,6 +48,7 @@ export function Discover({papers, onOpen, onAdd}) {
     } finally { clearTimeout(timer); if (controller.current === abort) setLoading(''); }
   }
   const list = lists[tab];
+  const [pageN, morePage] = usePage(`${seed}|${tab}|${list?.ranked.length}`);
   return <>
     <div className="discover-banner"><span className="discover-symbol"><Search size={22}/></span><div><h2>Find related work</h2><p>Pick a paper: see similar papers in your library, then published papers like it, the papers that cite it, and its references.</p></div></div>
     <div className="discovery-controls">
@@ -64,7 +65,7 @@ export function Discover({papers, onOpen, onAdd}) {
     {loading && <p className="muted">Loading {TABS.find(t => t[0] === loading)[1].toLowerCase()}…</p>}
     {list && !loading && <>
       <p className="muted small discover-summary">{tab === 'cited' ? `${list.total.toLocaleString()} papers cite this one; showing the most-cited ${Math.min(25, list.total)}, closest first.` : tab === 'refs' ? `This paper lists ${list.total} references; closest first.` : `From ${list.source}${list.source === 'Crossref' ? ' (OpenAlex was unavailable, so there are no abstracts to rank by)' : ', closest first'}.`}{list.hidden ? ` ${list.hidden} already in your library ${list.hidden === 1 ? 'is' : 'are'} hidden.` : ''}</p>
-      <div className="results">{list.ranked.map(({item, score, shared}) => <div className="result-card" key={item.id}>
+      <div className="results">{list.ranked.slice(0, pageN).map(({item, score, shared}) => <div className="result-card" key={item.id}>
         <span className="paper-meta">{[item.venue || 'PUBLISHED WORK', item.year, item.citedBy ? `cited by ${item.citedBy.toLocaleString()}` : ''].filter(Boolean).join(' · ')}</span>
         <h3>{item.title}</h3><p>{item.authors}</p>
         {score > 0.01 && <p className="result-match"><b>{percent(score)} match</b>{shared.length ? ` · ${shared.join(', ')}` : ''}</p>}
@@ -73,6 +74,7 @@ export function Discover({papers, onOpen, onAdd}) {
         <div className="detail-actions">{safeUrl(item.url) && <a href={safeUrl(item.url)} target="_blank" rel="noreferrer">View source ↗</a>}
           <button onClick={() => onAdd({title: item.title, authors: item.authors, year: item.year, venue: item.venue, url: safeUrl(item.url) || '', abstract: item.abstract, groups: current?.groups || []})}><Plus size={15}/>Add to reading list</button></div>
       </div>)}</div>
+      <ShowMore shown={pageN} total={list.ranked.length} hint="Closest matches come first." onMore={morePage}/>
       {!list.ranked.length && <div className="empty">{list.hidden ? 'Everything found is already in your library.' : 'No results found. Try starting from a different paper.'}</div>}
     </>}
   </>;

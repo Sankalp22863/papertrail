@@ -35,11 +35,12 @@ async function mock(page,shareCalls,rpcCalls=[],{extraTiles=0,emailWorks=true,pe
   if(url.includes('/rest/v1/rpc/accept_invite')){rpcCalls.push(['accept_invite',route.request().postDataJSON()]);return route.fulfill({json:{kind:'group',target:'g2',name:"Ada's circle",joined:true,inviter:'Ada Lovelace'}});}
   if(url.includes('/functions/v1/send-invite')){rpcCalls.push(['send-invite',route.request().postDataJSON()]);return emailWorks?route.fulfill({json:{sent:true}}):route.fulfill({status:503,json:{error:'Email sending is not set up yet.'}});}
   if(url.includes('/rest/v1/invites'))return route.fulfill({json:[]});
+  if(url.includes('/rest/v1/rpc/create_reading_group')){rpcCalls.push(['create_reading_group',route.request().postDataJSON()]);return route.fulfill({json:'g9'});}
   for(const fn of ['add_group_member','remove_friend'])if(url.includes('/rest/v1/rpc/'+fn)){rpcCalls.push([fn,route.request().postDataJSON()]);return route.fulfill({json:null});}
   if(url.includes('/rest/v1/rpc/set_group_meeting')){rpcCalls.push(['set_group_meeting',route.request().postDataJSON()]);return route.fulfill({json:route.request().postDataJSON().meeting});}
   if(url.includes('/rest/v1/rpc/set_member_role')){rpcCalls.push(['set_member_role',route.request().postDataJSON()]);return route.fulfill({json:null});}
   if(url.includes('/rest/v1/reading_groups')&&route.request().method()==='PATCH'){rpcCalls.push(['rename',url.match(/id=eq\.([\w-]+)/)?.[1],route.request().postDataJSON()]);return route.fulfill({json:[]});}
-  if(url.includes('/rest/v1/reading_groups'))return route.fulfill({json:[{id:'g1',name:'Memory club',owner_id:me,created_at:'2026-10-01T00:00:00Z',meeting:{repeat:'once',date:'2030-01-10',time:'16:00',tz:'America/New_York',duration:60,link:'https://meet.example/club',note:'one paper each'}},{id:'g2',name:"Ada's circle",owner_id:ada,created_at:'2026-10-02T00:00:00Z'}]});
+  if(url.includes('/rest/v1/reading_groups'))return route.fulfill({json:[{id:'g1',name:'Memory club',owner_id:me,created_at:'2026-10-01T00:00:00Z',meeting:{repeat:'once',date:'2030-01-10',time:'16:00',tz:'America/New_York',duration:60,link:'https://meet.example/club',note:'one paper each'}},{id:'g2',name:"Ada's circle",owner_id:ada,created_at:'2026-10-02T00:00:00Z'},...(rpcCalls.some(c=>c[0]==='create_reading_group')?[{id:'g9',name:'Compilers circle',owner_id:me,created_at:'2026-12-01T00:00:00Z',meeting:null}]:[])]});
   if(url.includes('/rest/v1/reading_group_members'))return route.fulfill({json:[
    ...[me,ada,...others].map(user_id=>({group_id:'g1',user_id,role:user_id===me||user_id===ada?'admin':'member'})),
    {group_id:'g2',user_id:ada,role:'admin'},{group_id:'g2',user_id:me,role:'member'},{group_id:'g2',user_id:bob,role:'member'}]});
@@ -93,6 +94,10 @@ test('group tiles show each sharer as a circle; picking one shows their version'
  await page.getByRole('button',{name:'Close dialog'}).click();
  // A paper only a friend has can be pulled into my library, without their notes.
  const other=page.getByRole('article',{name:/FlashAttention/});
+ // Each tile links to the original paper, opening in a new tab.
+ const link=other.getByRole('link',{name:/Original paper/});
+ await expect(link).toHaveAttribute('href','https://arxiv.org/abs/2205.14135');
+ await expect(link).toHaveAttribute('target','_blank');
  await other.getByRole('button',{name:'Add to my library'}).click();
  await expect(page.getByLabel('Paper title')).toHaveValue('FlashAttention: Fast and Memory-Efficient Exact Attention');
  await page.screenshot({path:'test-results/groups-add.png'});
@@ -466,6 +471,10 @@ test('more than 10 shared papers collapse into one deck per person',async({page}
  // Ada shared 8 of the extras plus 2 originals.
  await expect(adaDeck).toHaveAccessibleName("Ada Lovelace's shared papers: 10");
  await expect(adaDeck).toContainText('FlashAttention'); // her newest share (Nov 20) is on top
+ // The stack shows the count: one card for 1 paper, one behind for 2, two behind for 3 or more.
+ await expect(adaDeck).toHaveClass(/stack-3/);
+ for(const d of await page.locator('.deck-card').all()){const n=Number((await d.getAttribute('aria-label')).match(/(\d+)$/)[1]);await expect(d).toHaveClass(new RegExp(`stack-${Math.min(n,3)}`));}
+ expect(await page.locator('.deck-card.stack-1').first().evaluate(el=>getComputedStyle(el).boxShadow).catch(()=>'none')).toBe('none');
  await page.screenshot({path:'test-results/decks.png'});
  await adaDeck.click();
  const deck=page.getByRole('dialog',{name:"Ada Lovelace's shared papers (10)"});
@@ -521,4 +530,55 @@ test('above 25 shared papers only the by-person view is offered',async({page})=>
  await expect(page.getByText('More than 25 papers: shown by person.')).toBeVisible();
  await expect(page.getByRole('tab',{name:'All papers'})).toHaveCount(0);
  await expect(page.locator('.deck-card').first()).toBeVisible();
+});
+test('New group opens a pop-up to name it, pick friends, a default view and a meeting',async({page})=>{
+ const calls=[];await mock(page,[],calls);
+ await page.goto('/');
+ await page.getByRole('button',{name:'Groups',exact:true}).click();
+ await page.getByRole('button',{name:'New group',exact:true}).click();
+ const dialog=page.getByRole('dialog',{name:'New group'});
+ await expect(dialog.getByRole('button',{name:'Create group'})).toBeDisabled();
+ await dialog.getByLabel('Group name').fill('Compilers circle');
+ await dialog.getByLabel('Search friends').fill('cara');
+ await dialog.getByRole('checkbox',{name:'Add Cara Cache'}).check();
+ await dialog.getByLabel('Search friends').fill('');
+ await dialog.getByRole('checkbox',{name:'Add Ada Lovelace'}).check();
+ await expect(dialog).toContainText('2 selected');
+ await dialog.screenshot({path:'test-results/new-group.png'});
+ await dialog.getByText('By person',{exact:true}).click();
+ await dialog.getByText('Set a meeting time next').click();
+ await dialog.getByRole('button',{name:'Create group'}).click();
+ await expect(dialog).toHaveCount(0);
+ // The new group is selected and the meeting editor is for it, not the group that was open before.
+ await expect(page.getByRole('tab',{name:/Compilers circle/})).toHaveAttribute('aria-selected','true');
+ const editor=page.getByRole('dialog',{name:'Meeting time for Compilers circle'});
+ await editor.getByRole('button',{name:'Save meeting'}).click();
+ await expect(editor).toHaveCount(0);
+ expect(calls.find(c=>c[0]==='set_group_meeting')[1].target).toBe('g9');
+ expect(calls.filter(c=>c[0]==='create_reading_group')).toEqual([['create_reading_group',{group_name:'Compilers circle'}]]);
+ expect(calls.filter(c=>c[0]==='add_group_member').map(c=>c[1].friend).sort()).toEqual([ada,cara].sort());
+ expect(await page.evaluate(()=>Object.entries(localStorage).find(([k])=>k.endsWith('-g9'))?.[1])).toBe('people');
+ await expect(page.getByRole('status')).toContainText('Created “Compilers circle” with 2 friends');
+});
+test('on a phone the group list and the open group are two screens',async({page})=>{
+ await page.setViewportSize({width:390,height:844});
+ await mock(page,[]);
+ await page.goto('/');
+ await page.getByRole('button',{name:'Toggle navigation'}).click();
+ await page.getByRole('button',{name:'Groups',exact:true}).click();
+ // First the list, without the group's papers.
+ await expect(page.getByRole('tab',{name:/Ada's circle/})).toBeVisible();
+ await expect(page.getByRole('button',{name:'Group info',exact:true})).toBeHidden();
+ await page.getByRole('tab',{name:/Ada's circle/}).click();
+ // Then the group on its own, with a way back.
+ await expect(page.getByRole('heading',{name:"Ada's circle"})).toBeVisible();
+ await expect(page.getByRole('tab',{name:/Memory club/})).toBeHidden();
+ expect(await page.evaluate(()=>document.documentElement.scrollWidth<=window.innerWidth)).toBe(true);
+ await expect(page.locator('.sidebar.visible')).toHaveCount(0);
+ await page.waitForTimeout(400); // let the menu finish sliding away
+ await page.screenshot({path:'test-results/mobile-group.png'});
+ await page.getByRole('button',{name:'All groups'}).click();
+ await expect(page.getByRole('tab',{name:/Memory club/})).toBeVisible();
+ await expect(page.getByRole('heading',{name:"Ada's circle"})).toBeHidden();
+ await page.screenshot({path:'test-results/mobile-list.png'});
 });

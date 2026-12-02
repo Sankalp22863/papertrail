@@ -10,7 +10,8 @@ export function PaperSearchSelect({papers, value, onChange, label, emptyLabel, p
   const chosen = papers.find(p => String(p.id) === String(value));
   const [query, setQuery] = useState(''), [open, setOpen] = useState(false), [active, setActive] = useState(0);
   const listId = useId(), wrap = useRef(), input = useRef();
-  const matches = papers.filter(p => paperMatches(p, query)).slice(0, 50);
+  // At most 20 results in the dropdown; typing more narrows it.
+  const allMatches = papers.filter(p => paperMatches(p, query)), matches = allMatches.slice(0, 20);
   const options = [...(emptyLabel && !query.trim() ? [{id: '', title: emptyLabel, empty: true}] : []), ...matches];
   useEffect(() => { setActive(0); }, [query]);
   useEffect(() => {
@@ -40,6 +41,7 @@ export function PaperSearchSelect({papers, value, onChange, label, emptyLabel, p
         onMouseDown={e => e.preventDefault()} onMouseEnter={() => setActive(i)} onClick={() => pick(o)}>
         <strong>{o.title}</strong>{!o.empty && <small>{[o.authors && o.authors.split(',')[0], o.venue, o.year].filter(Boolean).join(' · ')}</small>}</li>)}
       {!options.length && <li className="muted no-match">No papers match “{query}”.</li>}
+      {allMatches.length > matches.length && <li className="muted no-match" role="presentation">Showing the first {matches.length} of {allMatches.length} papers. Keep typing to narrow it down.</li>}
     </ul>}
   </div>;
 }

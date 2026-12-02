@@ -38,7 +38,7 @@ test('paper, annotation, grouping, goal and deletion persist correctly',async({p
   await expect(page.getByLabel('Papers to finish')).toHaveAttribute('readonly','');
   await page.getByLabel('Focus topic').fill('Memory systems');
   await page.getByRole('button',{name:'Create goal'}).click();
-  const goal=page.locator('.goal-panel').filter({hasText:'Study memory systems'});
+  const goal=page.locator('.goal-item').filter({hasText:'Study memory systems'});
   await expect(goal).toContainText('0% complete');
   await expect(goal.locator('.goal-next')).toContainText('FlashAttention');
   await page.getByRole('button',{name:/^Library/}).click();

@@ -1,6 +1,6 @@
 import React, {useCallback, useEffect, useRef, useState} from 'react';
 import {FolderKanban, Plus, Trash2, Pencil, Camera, Presentation, FileText, Sheet, HardDrive, Github, FileCode, NotebookPen, BookOpen, Link as LinkIcon, Eye, EyeOff, X, Check, ArrowUpRight, ChevronUp, ChevronDown, History, Users, UserPlus, Share2, Lock, Crown, LogOut, Mail, Settings, Clock, Search, MoreHorizontal} from 'lucide-react';
-import {Modal, Points, RenameField} from './ui';
+import {Modal, Points, RenameField, usePage, ShowMore} from './ui';
 import {safeUrl, shortAuthors} from './research';
 import {paperMatches, PROJECT_TEMPLATES, SNAPSHOT_SECTIONS, newProject, projectProgress, projectPaperEntries, findInLibrary, mergePaperRefs, toSharedData, sharedData, captureSnapshot, cleanLinks, slidesEmbedUrl, LINK_LABELS} from './projects-core';
 import {cloud} from './storage';
@@ -217,6 +217,7 @@ function ProjectView({project, papers, busy, update, onOpenPaper, onAddPaper, se
   const [viewStage, setViewStage] = useState(project.currentStage), [task, setTask] = useState(''), [link, setLink] = useState({url: '', label: ''}), [linkError, setLinkError] = useState('');
   const stage = project.stages.find(s => s.id === viewStage) || project.stages[g.stageIndex];
   const linked = project.shared ? legacyEntries : projectPaperEntries(project, papers);
+  const [tilesShown, moreTiles] = usePage(project.id), [linkedShown, moreLinked] = usePage(project.id);
   const paperCount = linked.length + (project.shared ? tiles.length : 0);
   const canDelete = !project.shared;
   const template = PROJECT_TEMPLATES.find(t => t.id === project.template);
@@ -252,21 +253,21 @@ function ProjectView({project, papers, busy, update, onOpenPaper, onAddPaper, se
       </section>
       <section className="goal-panel">
         <div className="panel-title"><span><BookOpen size={15}/>papers [{paperCount}]</span><button className="text-button" disabled={busy} onClick={() => setModal({kind: 'papers'})}>Add papers</button></div>
-        {project.shared && tiles.length > 0 && <ul className="project-papers project-tiles">{tiles.map(t => { const v = t.versions[0], title = v.paper?.title || 'Untitled', mineV = t.versions.find(x => x.user_id === me), owner = project.shared.ownerId === me;
+        {project.shared && tiles.length > 0 && <><ul className="project-papers project-tiles">{tiles.slice(0, tilesShown).map(t => { const v = t.versions[0], title = v.paper?.title || 'Untitled', mineV = t.versions.find(x => x.user_id === me), owner = project.shared.ownerId === me;
           return <li key={t.id} className="paper-row"><button className="related version-row" aria-label={`${title}: ${t.versions.length} ${t.versions.length === 1 ? 'version' : 'versions'}`} onClick={() => onOpenTile(t)}>
           <span><strong>{title}</strong><small>{t.versions.map(x => x.user_id === me ? 'you' : displayName(profile(x.user_id))).slice(0, 3).join(', ')}{t.versions.length > 3 ? ` +${t.versions.length - 3}` : ''} · {t.versions.length}/{MAX_SHARERS} {t.versions.length === 1 ? 'version' : 'versions'}</small></span>
           <span className="stacked">{t.versions.slice(0, 4).map(x => <Avatar key={x.user_id} profile={profile(x.user_id)} id={x.user_id} size={22}/>)}</span></button>
           <RowMenu label={`More actions for ${title}`} items={[
             mineV && {label: 'Remove my version', danger: true, onClick: () => setModal({kind: 'removePaper', what: 'mine', tile: t.id, title: 'Remove your version?', label: 'Remove', body: `Remove your version of “${title}” from this project? Members lose access to your notes and PDF for it.`})},
             owner && t.versions.some(x => x.user_id !== me) && {label: 'Remove for everyone', danger: true, onClick: () => setModal({kind: 'removePaper', what: 'tile', tile: t.id, title: 'Remove this paper for everyone?', label: 'Remove for everyone', body: `Remove “${title}” and all ${t.versions.length} versions from this project? Everyone's own libraries are not affected.`})},
-          ].filter(Boolean)}/></li>; })}</ul>}
-        {linked.length ? <ul className="project-papers">{linked.map(({ref, paper}, i) => { const title = paper?.title || ref.title || 'Untitled paper';
+          ].filter(Boolean)}/></li>; })}</ul><ShowMore shown={tilesShown} total={tiles.length} onMore={moreTiles}/></>}
+        {linked.length ? <><ul className="project-papers">{linked.slice(0, linkedShown).map(({ref, paper}, i) => { const title = paper?.title || ref.title || 'Untitled paper';
           const remove = project.shared || Array.isArray(project.paperRefs) ? {what: 'ref', keys: ref.keys} : {what: 'library', id: paper?.id};
           return <li key={(ref.keys[0] || ref.title) + i} className="paper-row">{paper
           ? <button className="related" onClick={() => onOpenPaper(paper)}><span><strong>{paper.title}</strong><small>{[shortAuthors(paper.authors || ''), paper.year, paper.status].filter(Boolean).join(' · ')}</small></span><ArrowUpRight size={15}/></button>
           : <div className="related not-mine"><span><strong>{ref.title || 'Untitled paper'}</strong><small>{[shortAuthors(ref.authors || ''), ref.year, 'not in your library'].filter(Boolean).join(' · ')}</small></span>
               <span className="ref-actions">{safeUrl(ref.url) && <a href={safeUrl(ref.url)} target="_blank" rel="noreferrer" aria-label={`Open ${ref.title}`}><ArrowUpRight size={15}/></a>}<button className="text-button" disabled={busy} onClick={() => onAddPaper(ref)}><Plus size={13}/>Add to my library</button></span></div>}
-          <RowMenu label={`More actions for ${title}`} items={[{label: 'Remove from project', danger: true, onClick: () => setModal({kind: 'removePaper', ...remove, title: 'Remove this paper?', label: 'Remove', body: `Remove “${title}” from this project? It stays in your library.`})}]}/></li>; })}</ul> : !(project.shared && tiles.length) && <p className="muted small">Add papers from your library that this project builds on.{project.shared ? ' Each member adds their own version; up to 10 people per paper.' : ''}</p>}
+          <RowMenu label={`More actions for ${title}`} items={[{label: 'Remove from project', danger: true, onClick: () => setModal({kind: 'removePaper', ...remove, title: 'Remove this paper?', label: 'Remove', body: `Remove “${title}” from this project? It stays in your library.`})}]}/></li>; })}</ul><ShowMore shown={linkedShown} total={linked.length} onMore={moreLinked}/></> : !(project.shared && tiles.length) && <p className="muted small">Add papers from your library that this project builds on.{project.shared ? ' Each member adds their own version; up to 10 people per paper.' : ''}</p>}
       </section>
     </div>
 
