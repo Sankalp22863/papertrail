@@ -987,3 +987,4 @@ input[type=file]::file-selector-button { font: inherit; background: var(--panel-
 .deck-more { margin-top: auto; font-size: 11px; color: var(--faint); border-top: 1px dashed var(--border-strong); padding-top: 8px }
 .deck-modal .search { margin-bottom: 6px }
 .deck-scroll { max-height: 62vh; overflow-y: auto; padding-right: 4px; margin-top: 8px }
+.group-suggest { margin-top: 18px }

@@ -110,9 +110,11 @@ export function GroupsPage({user,library,onAddPaper,onNewPaper,onLogin,onFriends
  const c=useCircle(user);
  const {social,me,busy,act,profile,friends}=c;
  const [active,setActive]=useState(null),[loaded,setLoaded]=useState({group:null,rows:[]}),[sharesLoading,setSharesLoading]=useState(false);
- const [groupName,setGroupName]=useState(''),[viewing,setViewing]=useState(null),[picking,setPicking]=useState(false),[sharing,setSharing]=useState(null),[layout,setLayout]=useState('people'),[openDeck,setOpenDeck]=useState(null);
+ const [groupName,setGroupName]=useState(''),[viewing,setViewing]=useState(null),[picking,setPicking]=useState(false),[sharing,setSharing]=useState(null),[layoutChoice,setLayout]=useState(null),[openDeck,setOpenDeck]=useState(null);
  const shareRequest=useRef(0);
  useEffect(()=>{if(openGroup?.id)setActive(openGroup.id);},[openGroup]);
+ // Each group starts on its default view: every tile up to 10 papers, decks by person above that.
+ useEffect(()=>{setLayout(null);},[active]);
  const group=social.groups.find(g=>g.id===active)||null;
  const membersOf=id=>social.members.filter(m=>m.group_id===id).map(m=>m.user_id);
  const members=group?membersOf(group.id):[];
@@ -130,6 +132,7 @@ export function GroupsPage({user,library,onAddPaper,onNewPaper,onLogin,onFriends
  useEffect(()=>{if(sharesVersion)reloadShares();},[sharesVersion]);
  if(c.gate)return <Gate gate={c.gate} onLogin={onLogin}/>;
  const tiles=buildTiles(shares,me);
+ const layout=layoutChoice||(tiles.length>DECK_THRESHOLD?'people':'all');
  const name=id=>displayName(profile(id));
  // Papers in my library that resemble what this group has shared (abstract similarity, in the browser).
  const groupDocs=tileDocs(tiles);
@@ -160,15 +163,15 @@ export function GroupsPage({user,library,onAddPaper,onNewPaper,onLogin,onFriends
      <button className="member-stack" aria-label={`${members.length} members: open group info`} onClick={()=>setPicking('info')}><span className="stacked">{members.slice(0,6).map(id=><Avatar key={id} profile={profile(id)} size={26}/>)}</span>{members.length>6&&<small>+{members.length-6}</small>}<small>{members.map(id=>id===me?'you':name(id)).slice(0,3).join(', ')}{members.length>3?` and ${members.length-3} more`:''}</small></button>
      <MeetingSummary item={{id:group.id,name:group.name}} meeting={group.meeting} canEdit={admin} onEdit={()=>setPicking('meeting')}/>
     </div>
-    {ideas.length>0&&<div className="goal-suggest group-suggest"><div className="tiles-label">suggested to share · similar to this group's papers</div><ul>{ideas.map(x=><li key={x.paper.id}><span className="goal-suggest-title"><strong>{x.paper.title}</strong><small><b>{percent(x.score)}</b> match{x.shared.length?` · ${x.shared.join(', ')}`:''}</small></span><button disabled={busy} aria-label={`Share ${x.paper.title}…`} onClick={()=>setSharing(x.paper)}><Share2 size={14}/>Share…</button></li>)}</ul></div>}
     <div className="section-heading"><h2>shared papers <span>[{tiles.length}]</span></h2>{sharesLoading&&<span className="subtle">loading…</span>}</div>
-    {tiles.length>DECK_THRESHOLD&&<div className="tabs layout-toggle" role="tablist" aria-label="Show shared papers"><button role="tab" aria-selected={layout==='people'} className={layout==='people'?'active':''} onClick={()=>setLayout('people')}><Users size={14}/>By person</button><button role="tab" aria-selected={layout==='all'} className={layout==='all'?'active':''} onClick={()=>setLayout('all')}><Layers size={14}/>All papers</button></div>}
-    {tiles.length>DECK_THRESHOLD&&layout==='people'?<div className="deck-grid">{decksByPerson(tiles).map(d=>{const top=d.tiles[0].version.paper||{};return <button key={d.user_id} className="deck-card" aria-label={`${d.user_id===me?'Your':`${name(d.user_id)}'s`} shared papers: ${d.tiles.length}`} onClick={()=>setOpenDeck(d.user_id)}>
+    {tiles.length>0&&<div className="tabs layout-toggle" role="tablist" aria-label="Show shared papers"><button role="tab" aria-selected={layout==='people'} className={layout==='people'?'active':''} onClick={()=>setLayout('people')}><Users size={14}/>By person</button><button role="tab" aria-selected={layout==='all'} className={layout==='all'?'active':''} onClick={()=>setLayout('all')}><Layers size={14}/>All papers</button></div>}
+    {tiles.length>0&&layout==='people'?<div className="deck-grid">{decksByPerson(tiles).map(d=>{const top=d.tiles[0].version.paper||{};return <button key={d.user_id} className="deck-card" aria-label={`${d.user_id===me?'Your':`${name(d.user_id)}'s`} shared papers: ${d.tiles.length}`} onClick={()=>setOpenDeck(d.user_id)}>
       <span className="deck-head"><Avatar profile={profile(d.user_id)} id={d.user_id} size={34}/><span><strong>{d.user_id===me?'You':name(d.user_id)}</strong><small>{d.tiles.length} {d.tiles.length===1?'paper':'papers'}</small></span></span>
       <span className="paper-meta">{[top.venue||'RESEARCH PAPER',top.year].filter(Boolean).join(' · ')}</span><strong className="deck-title">{top.title}</strong><span className="deck-takeaway">{top.takeaway||'No takeaway in this version.'}</span>
       {d.tiles.length>1&&<span className="deck-more">+{d.tiles.length-1} more · open deck</span>}</button>;})}</div>
      :tiles.length?<div className="paper-grid shared-grid">{tiles.map(t=><SharedTile key={t.id} tile={t} me={me} profile={profile} library={library} busy={busy} onView={setViewing} onAdd={onAddPaper} onUnshare={v=>c.setConfirm({title:'Unshare this paper?',body:`Remove your version of “${v.paper?.title}” from “${group.name}”? Members lose access to your notes and PDF for it. Your own library is not affected.`,label:'Unshare',run:async()=>{await unshare(v.group_id,me,v.tile_id);await reloadShares();return 'Removed your copy from the group.';}})} onTakeDown={admin?v=>c.setConfirm({title:'Take down this version?',body:`Remove ${name(v.user_id)}'s version of “${v.paper?.title}” from “${group.name}”? Their own library is not affected.`,label:'Take down',run:()=>unshare(v.group_id,v.user_id,v.tile_id).then(reloadShares)}):null}/>)}</div>
      :!sharesLoading&&<div className="empty"><BookOpen/><h3>Nothing shared yet</h3><p>Open a paper in your library and choose “Share with a group”.</p></div>}
+    {ideas.length>0&&<div className="goal-suggest group-suggest"><div className="tiles-label">suggested to share · similar to this group's papers</div><ul>{ideas.map(x=><li key={x.paper.id}><span className="goal-suggest-title"><strong>{x.paper.title}</strong><small><b>{percent(x.score)}</b> match{x.shared.length?` · ${x.shared.join(', ')}`:''}</small></span><button disabled={busy} aria-label={`Share ${x.paper.title}…`} onClick={()=>setSharing(x.paper)}><Share2 size={14}/>Share…</button></li>)}</ul></div>}
    </>}
   </section>
   {group&&<button className="fab" aria-label={`Add papers to ${group.name}`} title="Add papers to this group" onClick={()=>setPicking(true)}><Plus size={26}/></button>}

@@ -435,6 +435,9 @@ test('groups suggest library papers to share by abstract similarity',async({page
  // Match % and terms sit on their own line, below the title.
  const [t,m]=await Promise.all([ideas.first().locator('strong').boundingBox(),ideas.first().locator('small').boundingBox()]);
  expect(m.y).toBeGreaterThanOrEqual(t.y+t.height-1);
+ // Suggestions sit below the shared papers.
+ const [papersBox,suggestBox]=await Promise.all([page.locator('.shared-grid').boundingBox(),page.locator('.group-suggest').boundingBox()]);
+ expect(suggestBox.y).toBeGreaterThan(papersBox.y+papersBox.height-1);
  await page.screenshot({path:'test-results/group-suggest.png'});
  // "Share…" opens the usual share pop-up with its checklist.
  await ideas.first().getByRole('button',{name:'Share Tensor Compilers for Sparse Workloads…'}).click();
@@ -471,4 +474,15 @@ test('more than 10 shared papers collapse into one deck per person',async({page}
  await expect(page.locator('.shared-grid .shared-tile')).toHaveCount(12);
  await page.getByRole('tab',{name:'By person'}).click();
  await expect(page.locator('.deck-card').first()).toBeVisible();
+});
+test('By person | All papers is always there; the default depends on the number of papers',async({page})=>{
+ await mock(page,[]);
+ await page.goto('/');
+ await page.getByRole('button',{name:'Groups',exact:true}).click();
+ // 2 papers: tiles by default, decks on request.
+ await expect(page.getByRole('tab',{name:'All papers'})).toHaveAttribute('aria-selected','true');
+ await expect(page.locator('.shared-grid .shared-tile')).toHaveCount(2);
+ await page.getByRole('tab',{name:'By person'}).click();
+ await expect(page.locator('.deck-card').first()).toBeVisible();
+ await expect(page.locator('.shared-grid')).toHaveCount(0);
 });
