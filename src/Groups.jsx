@@ -1,12 +1,12 @@
 import React, {useCallback, useEffect, useRef, useState} from 'react';
 import {Users, UserPlus, Check, X, Plus, Trash2, LogOut, Share2, ArrowUpRight, RefreshCw, BookOpen, Clock, Crown, Info, Mail, Search, FilePlus, FileText, NotebookPen, Star, ShieldCheck, ShieldPlus, ShieldMinus} from 'lucide-react';
-import {Modal, Points} from './ui';
+import {Modal, Points, RenameField} from './ui';
 import {MeetingSummary, MeetingEditor} from './Meeting';
 import {nextMeeting, describeMeeting} from './meeting-core';
 import {pdfUrl} from './storage';
 import {inviteEmail, inviteWhat} from '../supabase/functions/_shared/invite-email.js';
 import {safeUrl, shortAuthors} from './research';
-import {loadSocial, setGroupMeeting, setMemberRole, setHandle, syncProfile, requestFriend, respondFriend, removeFriend, cancelRequest, createInvite, cancelInvite, listInvites, emailInvite, inviteLink, createGroup, deleteGroup, addMember, removeMember, loadShares, sharesOf, sharePaper, unshare, GROUPS_SETUP} from './social';
+import {loadSocial, renameGroup, setGroupMeeting, setMemberRole, setHandle, syncProfile, requestFriend, respondFriend, removeFriend, cancelRequest, createInvite, cancelInvite, listInvites, emailInvite, inviteLink, createGroup, deleteGroup, addMember, removeMember, loadShares, sharesOf, sharePaper, unshare, GROUPS_SETUP} from './social';
 import {MAX_SHARERS, SHARE_ALL, includeOf, sharablePdf, groupRatings, memberActions, roleLabel, buildTiles, inLibrary, friendLists, handleProblem, cleanHandle, displayName, initials, avatarColor, avatarUrl, shareKeys} from './social-core';
 
 /** A round photo (or initials) for one reader. */
@@ -157,6 +157,7 @@ export function GroupsPage({user,library,onAddPaper,onNewPaper,onLogin,onFriends
   </section>
   {group&&<button className="fab" aria-label={`Add papers to ${group.name}`} title="Add papers to this group" onClick={()=>setPicking(true)}><Plus size={26}/></button>}
   {picking==='info'&&group&&<Modal title={group.name} wide onClose={()=>setPicking(false)}><div className="modal-body group-info">
+   <RenameField label="group" value={group.name} canEdit={admin} onSave={async n=>{await renameGroup(group.id,n);await c.refresh();onMeetingsChanged?.();}}/>
    <div className="eyebrow">{members.length} {members.length===1?'member':'members'} · {tiles.length} {tiles.length===1?'paper':'papers'} · you're {roleLabel(me,group.owner_id,roles)}</div>
    <h3>Meeting time</h3>
    {group.meeting||admin?<MeetingSummary compact item={{id:group.id,name:group.name}} meeting={group.meeting} canEdit={admin} onEdit={()=>setPicking('meeting')}/>:<p className="muted small">No meeting time set. Admins can add one.</p>}

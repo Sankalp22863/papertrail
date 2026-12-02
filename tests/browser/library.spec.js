@@ -83,3 +83,17 @@ test('Discover: pick the starting paper by partial search',async({page})=>{
  await page.getByRole('option',{name:'Your research interests'}).click();
  await expect(box).toHaveValue('Your research interests');
 });
+test('keyword tags are suggested from the paper and added with a click',async({page})=>{
+ await page.goto('/');
+ await page.getByRole('button',{name:'Add paper',exact:true}).click();
+ await page.getByLabel('Paper title').fill('Systolic Arrays for Sparse Attention');
+ await page.getByRole('textbox',{name:/^Abstract/}).fill('We map sparse attention onto systolic arrays. Systolic arrays reuse operands and sparse attention skips zero blocks.\nIndex Terms—Systolic arrays, sparsity, hardware accelerators.');
+ const box=page.locator('.keyword-tags');
+ await expect(box.getByRole('button',{name:'Add tag Systolic arrays'})).toContainText('author keyword');
+ await expect(box.getByRole('button',{name:'Add tag Sparsity'})).toBeVisible();
+ await expect(box.getByRole('button',{name:/Add tag Sparse attention/i})).toContainText('from the text');
+ await page.screenshot({path:'test-results/keyword-tags.png'});
+ await box.getByRole('button',{name:'Add tag Systolic arrays'}).click();
+ await expect(page.getByLabel(/Topic groups/)).toHaveValue(/Systolic arrays/);
+ await expect(box.getByRole('button',{name:'Add tag Systolic arrays'})).toHaveCount(0); // already added
+});

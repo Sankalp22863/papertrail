@@ -153,3 +153,5 @@ export async function loadGroupMeetings() { return list(check(await cloud.from('
 export async function loadMyProfile(id) { return check(await cloud.from('profiles').select('handle,display_name,avatar_url').eq('id', id).maybeSingle()); }
 /** Project owner: remove every member's version of one paper. */
 export async function removeProjectTile(projectId, tileId) { check(await cloud.from('project_shares').delete().eq('project_id', projectId).eq('tile_id', tileId)); }
+/** Admins rename a group (allowed by the "Admins rename group" policy). */
+export async function renameGroup(id, name) { check(await cloud.from('reading_groups').update({name}).eq('id', id)); }

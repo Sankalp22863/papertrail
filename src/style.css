@@ -939,3 +939,15 @@ input[type=file]::file-selector-button { font: inherit; background: var(--panel-
 .goal-suggest-title b { color: var(--accent) }
 .goal-suggest li > button:last-child { font-size: 11px; padding: 5px 10px; gap: 4px; flex: none }
 .match-tag { margin-left: auto; flex: none; font-size: 10px; color: var(--accent); border: 1px solid #7ee78755; border-radius: 999px; padding: 1px 7px; align-self: center }
+/* Rename in place */
+.rename-field { display: flex; align-items: center; gap: 6px; min-width: 0 }
+.rename-field h2, .rename-field h3 { margin: 0; overflow-wrap: anywhere }
+.rename-field .icon-button { color: var(--faint) }
+.rename-field .icon-button:hover { color: var(--accent) }
+.rename-field.editing { flex-wrap: wrap }
+.rename-field.editing input { flex: 1; min-width: 160px; font-size: 15px; font-weight: 600 }
+.group-info .rename-field { margin-bottom: 4px }
+.keyword-tags { margin-top: 12px; padding-top: 10px; border-top: 1px dashed var(--border-strong) }
+.keyword-tags > strong { display: flex; align-items: center; gap: 6px; font-size: 12px; margin-bottom: 8px }
+.keyword-tags .suggested-tags button { color: var(--cyan) }
+.keyword-tags p { font-size: 11px; color: var(--faint); margin: 0 }

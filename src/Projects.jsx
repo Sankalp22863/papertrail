@@ -1,6 +1,6 @@
 import React, {useCallback, useEffect, useRef, useState} from 'react';
 import {FolderKanban, Plus, Trash2, Pencil, Camera, Presentation, FileText, Sheet, HardDrive, Github, FileCode, NotebookPen, BookOpen, Link as LinkIcon, Eye, EyeOff, X, Check, ArrowUpRight, ChevronUp, ChevronDown, History, Users, UserPlus, Share2, Lock, Crown, LogOut, Mail, Settings, Clock, Search, MoreHorizontal} from 'lucide-react';
-import {Modal, Points} from './ui';
+import {Modal, Points, RenameField} from './ui';
 import {safeUrl, shortAuthors} from './research';
 import {paperMatches, PROJECT_TEMPLATES, SNAPSHOT_SECTIONS, newProject, projectProgress, projectPaperEntries, findInLibrary, mergePaperRefs, toSharedData, sharedData, captureSnapshot, cleanLinks, slidesEmbedUrl, LINK_LABELS} from './projects-core';
 import {cloud} from './storage';
@@ -171,6 +171,7 @@ export function ProjectsPage({user, projects: privateProjects, papers, busy: lib
     {active && modal?.kind === 'delete' && <Modal title="Delete this project?" onClose={() => setModal(null)}><div className="modal-body"><p>Delete “{active.title}” with its workflow and {active.snapshots?.length || 0} snapshots{active.shared ? ' for everyone in it' : ''}? Papers stay in everyone's libraries.</p><div className="modal-actions"><button onClick={() => setModal(null)}>Keep project</button><button className="danger" disabled={busy} onClick={() => removeProject(active)}><Trash2 size={15}/>Delete project</button></div></div></Modal>}
     {active && modal?.kind === 'deleteSnapshot' && <Modal title="Delete this snapshot?" onClose={() => setModal(null)}><div className="modal-body"><p>Delete the snapshot from {day(modal.snapshot.at)}? This cannot be undone.</p><div className="modal-actions"><button onClick={() => setModal(null)}>Keep snapshot</button><button className="danger" disabled={busy} onClick={async () => closeAfter(await update(active, p => ({...p, snapshots: p.snapshots.filter(s => s.id !== modal.snapshot.id)})))}>Delete snapshot</button></div></div></Modal>}
     {active?.shared && modal?.kind === 'settings' && (() => { const owner = active.shared.ownerId === user?.id, nameOf = id => id === user?.id ? 'you' : displayName(profile(id)); return <Modal title={`${active.title}: settings`} wide onClose={() => setModal(null)}><div className="modal-body group-info">
+      <RenameField label="project" value={active.title} canEdit={owner} maxLength={120} onSave={async n => { if (!(await update(active, p => ({...p, title: n})))) throw new Error('Could not rename the project.'); }}/>
       <div className="eyebrow">{active.shared.members.length} {active.shared.members.length === 1 ? 'member' : 'members'} · you're {owner ? 'the owner' : 'a member'} · everyone here can edit the project</div>
       <h3>Meeting time</h3>
       {active.meeting || owner ? <MeetingSummary compact item={{id: active.id, name: active.title}} meeting={active.meeting} canEdit={owner} onEdit={() => setModal({kind: 'meeting'})}/> : <p className="muted small">No meeting time set. The owner can add one.</p>}
@@ -221,7 +222,7 @@ function ProjectView({project, papers, busy, update, onOpenPaper, onAddPaper, se
   const setTasks = fn => update(p => ({...p, stages: p.stages.map(s => s.id === stage.id ? {...s, tasks: fn(s.tasks)} : s)}));
   return <>
     <div className="group-head goal-panel">
-      <div className="group-head-top"><div><div className="eyebrow">{template?.name || 'project'} · started {day(project.createdAt)} · {project.snapshots?.length || 0} snapshots</div><h2>{project.title}</h2>{project.description && <p className="project-description">{project.description}</p>}</div>
+      <div className="group-head-top"><div><div className="eyebrow">{template?.name || 'project'} · started {day(project.createdAt)} · {project.snapshots?.length || 0} snapshots</div><RenameField label="project" value={project.title} canEdit={!project.shared || project.shared.ownerId === me} maxLength={120} onSave={async n => { if (!(await update(p => ({...p, title: n})))) throw new Error('Could not rename the project.'); }}/>{project.description && <p className="project-description">{project.description}</p>}</div>
         <div className="head-buttons"><button className="primary" disabled={busy} onClick={() => setModal({kind: 'snapshot'})}><Camera size={15}/>Take snapshot</button><button disabled={busy} onClick={() => setModal({kind: 'edit'})}><Pencil size={14}/>Edit</button>{canDelete && <button className="danger icon-only" aria-label="Delete project" disabled={busy} onClick={() => setModal({kind: 'delete'})}><Trash2 size={15}/></button>}</div></div>
       <div className="goal-meter"><progress aria-label="Project progress" max={100} value={g.pct}/><span className="goal-meter-text"><strong>{g.done}/{g.total}</strong> tasks · {g.pct}% · now in <b>{g.stage}</b></span></div>
     </div>

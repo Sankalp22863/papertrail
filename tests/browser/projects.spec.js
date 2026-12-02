@@ -207,3 +207,23 @@ test('a project meeting time shows a clock, exports to a calendar, and reminds 1
  await expect(page.getByRole('status',{name:'Meeting reminder'})).toHaveCount(0);
  expect(errors).toEqual([]);
 });
+test('rename a project with the pencil',async({page})=>{
+ await page.goto('/');
+ await page.getByRole('button',{name:'Projects',exact:true}).click();
+ await page.getByRole('button',{name:'New project'}).first().click();
+ await page.getByRole('dialog',{name:'New project'}).getByLabel('Project name').fill('Old name');
+ await page.getByRole('dialog',{name:'New project'}).getByRole('button',{name:'Create project'}).click();
+ await page.getByRole('button',{name:'Rename project'}).click();
+ await page.getByLabel('New project name').fill('Sparse systolic study');
+ await page.getByLabel('New project name').press('Enter');
+ await expect(page.getByRole('heading',{name:'Sparse systolic study'})).toBeVisible();
+ await expect(page.getByRole('tab',{name:/Sparse systolic study/})).toBeVisible();
+ await page.reload();
+ await page.getByRole('button',{name:'Projects',exact:true}).click();
+ await expect(page.getByRole('heading',{name:'Sparse systolic study'})).toBeVisible();
+ // Escape cancels.
+ await page.getByRole('button',{name:'Rename project'}).click();
+ await page.getByLabel('New project name').fill('Nope');
+ await page.getByLabel('New project name').press('Escape');
+ await expect(page.getByRole('heading',{name:'Sparse systolic study'})).toBeVisible();
+});

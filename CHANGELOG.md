@@ -9,6 +9,8 @@ papertrail becomes a shared research workspace: friends, reading groups, and pro
 - **Projects:** templates, workflow stages and tasks, links (with Google Slides preview), dated snapshots, project tags on paper cards, meeting times, and sharing with friends — including each member's version of a paper (up to 10) and edits that never overwrite each other.
 - **Library:** reading-status dropdown, project tags, and partial-word search for picking papers (Add papers, Discover).
 - **Reading goals:** suggestions by abstract similarity (computed in the browser): the next paper within a goal is the unread one closest to what you've read there, "suggested to add" lists similar unread papers with a match % and shared terms, and the goal's paper picker sorts by similarity.
+- **Tags:** keyword tags suggested from each paper (the authors' Keywords / Index Terms first, then distinctive phrases of the title and abstract), next to the existing topic suggestions.
+- **Rename:** a pencil to rename groups (admins, in Group info) and projects (owner, in Project settings and the project header).
 - **Account:** Account dialog with user ID, sign-in methods, and a workspace summary; user ID and email in the sidebar.
 - **Hosting:** the site moved to https://papertrail.blog.
 

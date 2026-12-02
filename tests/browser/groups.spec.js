@@ -38,6 +38,7 @@ async function mock(page,shareCalls,rpcCalls=[],{emailWorks=true,pending=[{reque
   for(const fn of ['add_group_member','remove_friend'])if(url.includes('/rest/v1/rpc/'+fn)){rpcCalls.push([fn,route.request().postDataJSON()]);return route.fulfill({json:null});}
   if(url.includes('/rest/v1/rpc/set_group_meeting')){rpcCalls.push(['set_group_meeting',route.request().postDataJSON()]);return route.fulfill({json:route.request().postDataJSON().meeting});}
   if(url.includes('/rest/v1/rpc/set_member_role')){rpcCalls.push(['set_member_role',route.request().postDataJSON()]);return route.fulfill({json:null});}
+  if(url.includes('/rest/v1/reading_groups')&&route.request().method()==='PATCH'){rpcCalls.push(['rename',url.match(/id=eq\.([\w-]+)/)?.[1],route.request().postDataJSON()]);return route.fulfill({json:[]});}
   if(url.includes('/rest/v1/reading_groups'))return route.fulfill({json:[{id:'g1',name:'Memory club',owner_id:me,created_at:'2026-10-01T00:00:00Z',meeting:{repeat:'once',date:'2030-01-10',time:'16:00',tz:'America/New_York',duration:60,link:'https://meet.example/club',note:'one paper each'}},{id:'g2',name:"Ada's circle",owner_id:ada,created_at:'2026-10-02T00:00:00Z'}]});
   if(url.includes('/rest/v1/reading_group_members'))return route.fulfill({json:[
    ...[me,ada,...others].map(user_id=>({group_id:'g1',user_id,role:user_id===me||user_id===ada?'admin':'member'})),
@@ -395,4 +396,21 @@ test('a group meeting time shows a clock; admins change it in a pop-up',async({p
  // Plain members see the meeting but can't change it.
  await page.getByRole('tab',{name:/Ada's circle/}).click();
  await expect(page.getByRole('button',{name:'Set a meeting time'})).toHaveCount(0);
+});
+test('admins rename a group from Group info',async({page})=>{
+ const calls=[];
+ await mock(page,[],calls);
+ await page.goto('/');
+ await page.getByRole('button',{name:'Groups',exact:true}).click();
+ await page.getByRole('button',{name:'Group info',exact:true}).click();
+ const info=page.getByRole('dialog',{name:'Memory club'});
+ await info.getByRole('button',{name:'Rename group'}).click();
+ await info.getByLabel('New group name').fill('Memory & compilers club');
+ await info.getByRole('button',{name:'Save name'}).click();
+ await expect.poll(()=>calls.find(c=>c[0]==='rename')).toEqual(['rename','g1',{name:'Memory & compilers club'}]);
+ await info.getByRole('button',{name:'Done'}).click();
+ // Plain members get no pencil.
+ await page.getByRole('tab',{name:/Ada's circle/}).click();
+ await page.getByRole('button',{name:'Group info',exact:true}).click();
+ await expect(page.getByRole('dialog',{name:"Ada's circle"}).getByRole('button',{name:'Rename group'})).toHaveCount(0);
 });

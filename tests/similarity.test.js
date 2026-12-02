@@ -52,3 +52,17 @@ test('a lone unread paper is not compared with itself', () => {
   assert.equal(next.paper.id, 'paged');
   assert.equal(next.score, 0);
 });
+import {keywordTags} from '../src/similarity.js';
+test("keyword tags: the authors' list first, then distinctive phrases from the paper", () => {
+  const paper = {id: 'n', title: 'Systolic Arrays for Sparse Attention', abstract: 'We map sparse attention onto systolic arrays. Systolic arrays reuse operands; sparse attention skips zero blocks, so systolic arrays stay busy.\nIndex Terms—Systolic arrays, sparsity, hardware accelerators.'};
+  const tags = keywordTags(paper, library, ['Hardware accelerators']);
+  assert.deepEqual(tags.slice(0, 2).map(t => [t.tag, t.source]), [['Systolic arrays', 'keywords'], ['Sparsity', 'keywords']]);
+  assert.ok(!tags.some(t => t.tag.toLowerCase() === 'hardware accelerators'), 'existing tags are skipped');
+  assert.ok(tags.some(t => t.source === 'text' && /sparse attention/i.test(t.tag)));
+  assert.ok(tags.length <= 6);
+});
+test('keyword tags without a keyword list use the title and abstract', () => {
+  const tags = keywordTags({id: 'x', title: 'Paged KV cache for serving', abstract: 'The KV cache is paged. Paging the KV cache cuts fragmentation of KV cache memory during serving.'}, library);
+  assert.equal(tags[0].source, 'text');
+  assert.ok(tags.some(t => /kv cache/i.test(t.tag)));
+});
