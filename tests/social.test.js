@@ -103,3 +103,17 @@ test('group ratings average every shared rating per topic', () => {
     {category: 'Compilers', avg: 2, count: 1},
   ]);
 });
+import {decksByPerson, versionSearchable} from '../src/social-core.js';
+test('decks: one per person, papers newest first, shared papers in each sharer\'s deck', () => {
+  const v = (user_id, shared_at, title) => ({user_id, shared_at, paper: {title}});
+  const tiles = [
+    {id: 't1', versions: [v('ada', '2026-11-01', 'A'), v('bob', '2026-11-05', 'A')]},
+    {id: 't2', versions: [v('ada', '2026-11-09', 'B')]},
+    {id: 't3', versions: [v('cy', '2026-11-20', 'C')]},
+  ];
+  const decks = decksByPerson(tiles);
+  assert.deepEqual(decks.map(d => [d.user_id, d.tiles.length]), [['ada', 2], ['cy', 1], ['bob', 1]]);
+  assert.deepEqual(decks[0].tiles.map(x => x.tile.id), ['t2', 't1']);
+  assert.equal(decks[2].tiles[0].version.user_id, 'bob');
+  assert.equal(versionSearchable({paper: {title: 'X', topics: ['Memory']}}).groups[0], 'Memory');
+});

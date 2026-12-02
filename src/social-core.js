@@ -127,3 +127,20 @@ export function avatarColor(id = '') {
 export function avatarUrl(profile) {
   try { const url = new URL(profile?.avatar_url || ''); return url.protocol === 'https:' ? url.href : ''; } catch { return ''; }
 }
+
+/** Above this many shared papers, a group shows one deck per person instead of every tile. */
+export const DECK_THRESHOLD = 10;
+/** One deck per person: every paper they shared (a paper shared by several people is in each deck), newest first. */
+export function decksByPerson(tiles) {
+  const decks = new Map();
+  for (const t of tiles) for (const v of t.versions) {
+    const d = decks.get(v.user_id) || {user_id: v.user_id, tiles: [], latest: ''};
+    d.tiles.push({tile: t, version: v});
+    if (String(v.shared_at) > d.latest) d.latest = String(v.shared_at);
+    decks.set(v.user_id, d);
+  }
+  return [...decks.values()].map(d => ({...d, tiles: d.tiles.sort((a, b) => String(b.version.shared_at).localeCompare(String(a.version.shared_at)))}))
+    .sort((a, b) => b.tiles.length - a.tiles.length || b.latest.localeCompare(a.latest));
+}
+/** A shared version as something the library search understands. */
+export const versionSearchable = v => ({title: v.paper?.title, authors: v.paper?.authors, venue: v.paper?.venue, year: v.paper?.year, status: v.paper?.status, groups: v.paper?.topics || []});

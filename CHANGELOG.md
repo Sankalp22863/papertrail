@@ -11,6 +11,7 @@ papertrail becomes a shared research workspace: friends, reading groups, and pro
 - **Reading goals:** suggestions by abstract similarity (computed in the browser): the next paper within a goal is the unread one closest to what you've read there, "suggested to add" lists similar unread papers with a match % and shared terms, and the goal's paper picker sorts by similarity.
 - **Discover:** OpenAlex search from the paper's title and keyword tags, results re-ranked by abstract similarity with match % and shared terms, Cited by and References tabs, papers already in your library hidden, Crossref fallback; library connections use abstract similarity.
 - **Consistent add-papers pop-up** for groups and projects: collapsed sharing choices, partial-word search, already-added papers greyed out, "Add N papers".
+- **Groups with more than 10 shared papers** show one card deck per person (their newest paper on top, avatar at the top left); a deck opens in a pop-up with search and a scrolling grid. A toggle switches to all papers.
 - **Groups:** "suggested to share" from your library by similarity to the group's papers; the group's + pop-up sorts by similarity.
 - **Tags:** keyword tags suggested from each paper (the authors' Keywords / Index Terms first, then distinctive phrases of the title and abstract), next to the existing topic suggestions.
 - **Rename:** a pencil to rename groups (admins, in Group info) and projects (owner, in Project settings and the project header).

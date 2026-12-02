@@ -4,12 +4,14 @@ import {Modal, Points, RenameField} from './ui';
 import {MeetingSummary, MeetingEditor} from './Meeting';
 import {nextMeeting, describeMeeting} from './meeting-core';
 import {suggestLike, tileDocs, percent} from './similarity';
+import {paperMatches} from './projects-core';
+import {Layers} from 'lucide-react';
 import {pdfUrl} from './storage';
 import {PaperPicker} from './PaperPicker';
 import {inviteEmail, inviteWhat} from '../supabase/functions/_shared/invite-email.js';
 import {safeUrl, shortAuthors} from './research';
 import {loadSocial, renameGroup, setGroupMeeting, setMemberRole, setHandle, syncProfile, requestFriend, respondFriend, removeFriend, cancelRequest, createInvite, cancelInvite, listInvites, emailInvite, inviteLink, createGroup, deleteGroup, addMember, removeMember, loadShares, sharesOf, sharePaper, unshare, GROUPS_SETUP} from './social';
-import {MAX_SHARERS, SHARE_ALL, includeOf, sharablePdf, groupRatings, memberActions, roleLabel, buildTiles, inLibrary, friendLists, handleProblem, cleanHandle, displayName, initials, avatarColor, avatarUrl, shareKeys} from './social-core';
+import {DECK_THRESHOLD, decksByPerson, versionSearchable, MAX_SHARERS, SHARE_ALL, includeOf, sharablePdf, groupRatings, memberActions, roleLabel, buildTiles, inLibrary, friendLists, handleProblem, cleanHandle, displayName, initials, avatarColor, avatarUrl, shareKeys} from './social-core';
 
 /** A round photo (or initials) for one reader. */
 export function Avatar({profile,id,size=30,title}){
@@ -108,7 +110,7 @@ export function GroupsPage({user,library,onAddPaper,onNewPaper,onLogin,onFriends
  const c=useCircle(user);
  const {social,me,busy,act,profile,friends}=c;
  const [active,setActive]=useState(null),[loaded,setLoaded]=useState({group:null,rows:[]}),[sharesLoading,setSharesLoading]=useState(false);
- const [groupName,setGroupName]=useState(''),[viewing,setViewing]=useState(null),[picking,setPicking]=useState(false),[sharing,setSharing]=useState(null);
+ const [groupName,setGroupName]=useState(''),[viewing,setViewing]=useState(null),[picking,setPicking]=useState(false),[sharing,setSharing]=useState(null),[layout,setLayout]=useState('people'),[openDeck,setOpenDeck]=useState(null);
  const shareRequest=useRef(0);
  useEffect(()=>{if(openGroup?.id)setActive(openGroup.id);},[openGroup]);
  const group=social.groups.find(g=>g.id===active)||null;
@@ -160,7 +162,12 @@ export function GroupsPage({user,library,onAddPaper,onNewPaper,onLogin,onFriends
     </div>
     {ideas.length>0&&<div className="goal-suggest group-suggest"><div className="tiles-label">suggested to share · similar to this group's papers</div><ul>{ideas.map(x=><li key={x.paper.id}><span className="goal-suggest-title"><strong>{x.paper.title}</strong><small><b>{percent(x.score)}</b> match{x.shared.length?` · ${x.shared.join(', ')}`:''}</small></span><button disabled={busy} aria-label={`Share ${x.paper.title}…`} onClick={()=>setSharing(x.paper)}><Share2 size={14}/>Share…</button></li>)}</ul></div>}
     <div className="section-heading"><h2>shared papers <span>[{tiles.length}]</span></h2>{sharesLoading&&<span className="subtle">loading…</span>}</div>
-    {tiles.length?<div className="paper-grid shared-grid">{tiles.map(t=><SharedTile key={t.id} tile={t} me={me} profile={profile} library={library} busy={busy} onView={setViewing} onAdd={onAddPaper} onUnshare={v=>c.setConfirm({title:'Unshare this paper?',body:`Remove your version of “${v.paper?.title}” from “${group.name}”? Members lose access to your notes and PDF for it. Your own library is not affected.`,label:'Unshare',run:async()=>{await unshare(v.group_id,me,v.tile_id);await reloadShares();return 'Removed your copy from the group.';}})} onTakeDown={admin?v=>c.setConfirm({title:'Take down this version?',body:`Remove ${name(v.user_id)}'s version of “${v.paper?.title}” from “${group.name}”? Their own library is not affected.`,label:'Take down',run:()=>unshare(v.group_id,v.user_id,v.tile_id).then(reloadShares)}):null}/>)}</div>
+    {tiles.length>DECK_THRESHOLD&&<div className="tabs layout-toggle" role="tablist" aria-label="Show shared papers"><button role="tab" aria-selected={layout==='people'} className={layout==='people'?'active':''} onClick={()=>setLayout('people')}><Users size={14}/>By person</button><button role="tab" aria-selected={layout==='all'} className={layout==='all'?'active':''} onClick={()=>setLayout('all')}><Layers size={14}/>All papers</button></div>}
+    {tiles.length>DECK_THRESHOLD&&layout==='people'?<div className="deck-grid">{decksByPerson(tiles).map(d=>{const top=d.tiles[0].version.paper||{};return <button key={d.user_id} className="deck-card" aria-label={`${d.user_id===me?'Your':`${name(d.user_id)}'s`} shared papers: ${d.tiles.length}`} onClick={()=>setOpenDeck(d.user_id)}>
+      <span className="deck-head"><Avatar profile={profile(d.user_id)} id={d.user_id} size={34}/><span><strong>{d.user_id===me?'You':name(d.user_id)}</strong><small>{d.tiles.length} {d.tiles.length===1?'paper':'papers'}</small></span></span>
+      <span className="paper-meta">{[top.venue||'RESEARCH PAPER',top.year].filter(Boolean).join(' · ')}</span><strong className="deck-title">{top.title}</strong><span className="deck-takeaway">{top.takeaway||'No takeaway in this version.'}</span>
+      {d.tiles.length>1&&<span className="deck-more">+{d.tiles.length-1} more · open deck</span>}</button>;})}</div>
+     :tiles.length?<div className="paper-grid shared-grid">{tiles.map(t=><SharedTile key={t.id} tile={t} me={me} profile={profile} library={library} busy={busy} onView={setViewing} onAdd={onAddPaper} onUnshare={v=>c.setConfirm({title:'Unshare this paper?',body:`Remove your version of “${v.paper?.title}” from “${group.name}”? Members lose access to your notes and PDF for it. Your own library is not affected.`,label:'Unshare',run:async()=>{await unshare(v.group_id,me,v.tile_id);await reloadShares();return 'Removed your copy from the group.';}})} onTakeDown={admin?v=>c.setConfirm({title:'Take down this version?',body:`Remove ${name(v.user_id)}'s version of “${v.paper?.title}” from “${group.name}”? Their own library is not affected.`,label:'Take down',run:()=>unshare(v.group_id,v.user_id,v.tile_id).then(reloadShares)}):null}/>)}</div>
      :!sharesLoading&&<div className="empty"><BookOpen/><h3>Nothing shared yet</h3><p>Open a paper in your library and choose “Share with a group”.</p></div>}
    </>}
   </section>
@@ -187,6 +194,7 @@ export function GroupsPage({user,library,onAddPaper,onNewPaper,onLogin,onFriends
   {picking==='meeting'&&group&&<MeetingEditor title={`Meeting time for ${group.name}`} meeting={group.meeting} onClose={()=>setPicking(false)} onSave={async m=>{await setGroupMeeting(group.id,m);await c.refresh();onMeetingsChanged?.();}}/>}
   {picking==='invite'&&group&&<InviteDialog kind="group" target={group.id} targetName={group.name} inviterName={displayName(profile(me))} onClose={()=>{setPicking('info');c.refresh();}}/>}
   {picking==='people'&&group&&<FriendPicker title={`Add people to ${group.name}`} what="group" friends={friends} members={members} profile={profile} onClose={()=>setPicking(false)} onAdd={async id=>{await addMember(group.id,id);await c.refresh();}}/>}
+  {openDeck&&(()=>{const d=decksByPerson(tiles).find(x=>x.user_id===openDeck);return d&&<DeckModal title={`${openDeck===me?'Your':`${name(openDeck)}'s`} shared papers`} deck={d} render={(t,pick)=><SharedTile key={t.id} tile={t} initial={pick} me={me} profile={profile} library={library} busy={busy} onView={setViewing} onAdd={onAddPaper} onUnshare={v=>c.setConfirm({title:'Unshare this paper?',body:`Remove your version of “${v.paper?.title}” from “${group.name}”? Members lose access to your notes and PDF for it. Your own library is not affected.`,label:'Unshare',run:async()=>{await unshare(v.group_id,me,v.tile_id);await reloadShares();return 'Removed your copy from the group.';}})} onTakeDown={admin?v=>c.setConfirm({title:'Take down this version?',body:`Remove ${name(v.user_id)}'s version of “${v.paper?.title}” from “${group.name}”? Their own library is not affected.`,label:'Take down',run:()=>unshare(v.group_id,v.user_id,v.tile_id).then(reloadShares)}):null}/>} onClose={()=>setOpenDeck(null)}/>;})()}
   {sharing&&<ShareDialog paper={sharing} user={user} onClose={()=>{setSharing(null);reloadShares();}}/>}
   {picking===true&&group&&<PaperPicker title={`Add papers to ${group.name}`} papers={library} already={new Set(library.filter(p=>shares.some(r=>r.user_id===me&&r.paper_id===String(p.id))).map(p=>p.id))} alreadyLabel="in group" sharing requireKeys hideSamples similar={similar} similarLabel="Abstract similarity to this group's papers" busy={busy}
    removeHint="To take a paper out, use Unshare on its tile." extra={<button className="primary" onClick={()=>{setPicking(false);onNewPaper(group.id);}}><FilePlus size={15}/>New paper</button>}
@@ -199,8 +207,8 @@ export function GroupsPage({user,library,onAddPaper,onNewPaper,onLogin,onFriends
 /** Share papers from my library into one group, or add a new paper and share it. */
 
 /** One paper in a group. Each circle is one person's version; pick a circle to read theirs. */
-function SharedTile({tile,me,profile,library,busy,onView,onAdd,onUnshare,onTakeDown}){
- const [pick,setPick]=useState(tile.versions[0].user_id);
+function SharedTile({tile,me,profile,library,busy,onView,onAdd,onUnshare,onTakeDown,initial}){
+ const [pick,setPick]=useState(initial||tile.versions[0].user_id);
  const v=tile.versions.find(x=>x.user_id===pick)||tile.versions[0],p=v.paper||{};
  const owned=inLibrary(v.paper_keys||[],library);
  return <article className="paper-card shared-tile" aria-label={p.title}>
@@ -389,5 +397,17 @@ export function PaperVersionsModal({tile,me,profile,library,where='this project'
    <button onClick={onClose}>Done</button>
   </div>
   {confirm&&<Modal title={confirm==='mine'?'Remove your version?':'Take down this version?'} onClose={()=>setConfirm(null)}><div className="modal-body"><p>{confirm==='mine'?`Remove your version of “${p.title}” from ${where}? Members lose access to your notes and PDF for it.`:`Remove ${displayName(profile(v.user_id))}'s version of “${p.title}” from ${where}? Their own library is not affected.`}</p><div className="modal-actions"><button onClick={()=>setConfirm(null)}>Cancel</button><button className="danger" onClick={async()=>{const which=confirm;setConfirm(null);await (which==='mine'?onRemoveMine(v):onTakeDown(v));onClose();}}>{confirm==='mine'?'Remove':'Take down'}</button></div></div></Modal>}
+ </div></Modal>;
+}
+
+/** One person's deck: their shared papers as tiles, with a search (partial words) and a scrolling grid. */
+function DeckModal({title,deck,render,onClose}){
+ const [query,setQuery]=useState('');
+ const shown=deck.tiles.filter(x=>paperMatches(versionSearchable(x.version),query));
+ return <Modal title={`${title} (${deck.tiles.length})`} wide onClose={onClose}><div className="modal-body deck-modal">
+  <label className="search"><Search size={16}/><input aria-label="Search these papers" placeholder="search title, authors, venue, topic… (partial words work)" value={query} onChange={e=>setQuery(e.target.value)} autoFocus/></label>
+  <p className="muted small">{query?`${shown.length} of ${deck.tiles.length} match`:`${deck.tiles.length} papers, newest first`}</p>
+  <div className="deck-scroll">{shown.length?<div className="paper-grid shared-grid">{shown.map(x=>render(x.tile,x.version.user_id))}</div>:<p className="muted">No papers match “{query}”.</p>}</div>
+  <div className="modal-actions"><button onClick={onClose}>Done</button></div>
  </div></Modal>;
 }

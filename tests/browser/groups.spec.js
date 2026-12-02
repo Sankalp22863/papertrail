@@ -19,7 +19,7 @@ const shares=[
  ...others.map((id,i)=>({group_id:'g1',user_id:id,tile_id:'t1',paper_id:'o'+i,paper_keys:['doi:10.1145/3000001'],paper:snap(mine,{takeaway:`Reader ${i+2} notes.`}),shared_at:`2026-11-0${i+3>9?9:i+3}T00:00:00Z`})),
  {group_id:'g1',user_id:ada,tile_id:'t2',paper_id:'a-2',paper_keys:['arxiv:2205.14135'],paper:snap({title:'FlashAttention: Fast and Memory-Efficient Exact Attention',url:'https://arxiv.org/abs/2205.14135',year:'2022',venue:'NeurIPS'},{takeaway:'Tiling beats HBM traffic.',topics:['Memory systems']}),shared_at:'2026-11-20T00:00:00Z'},
 ];
-async function mock(page,shareCalls,rpcCalls=[],{emailWorks=true,pending=[{requester:bob,addressee:me,status:'pending',created_at:'2026-11-30T00:00:00Z'}],seen=true}={}){
+async function mock(page,shareCalls,rpcCalls=[],{extraTiles=0,emailWorks=true,pending=[{requester:bob,addressee:me,status:'pending',created_at:'2026-11-30T00:00:00Z'}],seen=true}={}){
  await page.route(base+'/**',async route=>{
   const url=decodeURIComponent(route.request().url());
   if(url.includes('/auth/v1/user'))return route.fulfill({json:user});
@@ -47,7 +47,9 @@ async function mock(page,shareCalls,rpcCalls=[],{emailWorks=true,pending=[{reque
    if(url.includes('user_id=eq.'))return route.fulfill({json:[]}); // library sync: nothing stale
    if(url.includes('group_id=eq.g2'))return route.fulfill({json:[]});
    if(url.includes('paper_keys=ov.'))return route.fulfill({json:shareCalls.length?shares.slice(0,1):[]});
-   return route.fulfill({json:shares});
+   // Extra papers (Ada shares most of them) to exercise the deck view.
+   const extra=Array.from({length:extraTiles},(_,i)=>({group_id:'g1',user_id:i%4===3?others[0]:ada,tile_id:`x${i}`,paper_id:`ax${i}`,paper_keys:[`title:extra paper number ${i}`],shared_at:`2026-10-${String(10+i).padStart(2,'0')}T00:00:00Z`,paper:snap({title:i===4?'Systolic arrays for sparse attention':`Extra paper number ${i}`,venue:'MICRO',year:'2025'},{takeaway:`Takeaway ${i}.`})}));
+   return route.fulfill({json:[...shares,...extra]});
   }
   return route.fulfill({json:{}});
  });
@@ -442,4 +444,31 @@ test('groups suggest library papers to share by abstract similarity',async({page
  // The + pop-up sorts by similarity and shows the match.
  await page.getByRole('button',{name:'Add papers to Memory club'}).click();
  await expect(page.getByRole('dialog',{name:'Add papers to Memory club'}).locator('.picker-row').filter({hasText:'Tensor Compilers'}).locator('.match-tag')).toContainText('% match');
+});
+test('more than 10 shared papers collapse into one deck per person',async({page})=>{
+ await mock(page,[],[],{extraTiles:10});
+ await page.goto('/');
+ await page.getByRole('button',{name:'Groups',exact:true}).click();
+ await expect(page.getByText('shared papers')).toBeVisible();
+ await expect(page.locator('.shared-grid')).toHaveCount(0);
+ const adaDeck=page.getByRole('button',{name:/^Ada Lovelace's shared papers: \d+$/});
+ // Ada shared 8 of the extras plus 2 originals.
+ await expect(adaDeck).toHaveAccessibleName("Ada Lovelace's shared papers: 10");
+ await expect(adaDeck).toContainText('FlashAttention'); // her newest share (Nov 20) is on top
+ await page.screenshot({path:'test-results/decks.png'});
+ await adaDeck.click();
+ const deck=page.getByRole('dialog',{name:"Ada Lovelace's shared papers (10)"});
+ await expect(deck.locator('.shared-tile')).toHaveCount(10);
+ // Each tile opens on Ada's version.
+ await expect(deck.locator('.shared-tile').first()).toContainText("Ada Lovelace's version");
+ await deck.getByLabel('Search these papers').fill('systol spar');
+ await expect(deck.locator('.shared-tile')).toHaveCount(1);
+ await expect(deck).toContainText('1 of 10 match');
+ await page.screenshot({path:'test-results/deck-modal.png'});
+ await deck.getByRole('button',{name:'Done'}).click();
+ // Switch to every tile and back.
+ await page.getByRole('tab',{name:'All papers'}).click();
+ await expect(page.locator('.shared-grid .shared-tile')).toHaveCount(12);
+ await page.getByRole('tab',{name:'By person'}).click();
+ await expect(page.locator('.deck-card').first()).toBeVisible();
 });
