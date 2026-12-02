@@ -1,9 +1,10 @@
 import React, {useCallback, useEffect, useRef, useState} from 'react';
-import {Users, UserPlus, Check, X, Plus, Trash2, LogOut, Share2, ArrowUpRight, RefreshCw, BookOpen, Crown, Search, FilePlus, FileText, NotebookPen, Star, ShieldCheck, ShieldPlus, ShieldMinus} from 'lucide-react';
+import {Users, UserPlus, Check, X, Plus, Trash2, LogOut, Share2, ArrowUpRight, RefreshCw, BookOpen, Crown, Info, Mail, Search, FilePlus, FileText, NotebookPen, Star, ShieldCheck, ShieldPlus, ShieldMinus} from 'lucide-react';
 import {Modal, Points} from './ui';
 import {pdfUrl} from './storage';
+import {inviteEmail, inviteWhat} from '../supabase/functions/_shared/invite-email.js';
 import {safeUrl, shortAuthors} from './research';
-import {loadSocial, setMemberRole, setHandle, syncProfile, requestFriend, respondFriend, removeFriend, cancelRequest, createGroup, deleteGroup, addMember, removeMember, loadShares, sharesOf, sharePaper, unshare, GROUPS_SETUP} from './social';
+import {loadSocial, setMemberRole, setHandle, syncProfile, requestFriend, respondFriend, removeFriend, cancelRequest, createInvite, cancelInvite, listInvites, emailInvite, inviteLink, createGroup, deleteGroup, addMember, removeMember, loadShares, sharesOf, sharePaper, unshare, GROUPS_SETUP} from './social';
 import {MAX_SHARERS, SHARE_ALL, includeOf, sharablePdf, groupRatings, memberActions, roleLabel, buildTiles, inLibrary, friendLists, handleProblem, cleanHandle, displayName, initials, avatarColor, avatarUrl, shareKeys} from './social-core';
 
 /** A round photo (or initials) for one reader. */
@@ -56,7 +57,7 @@ export function FriendsPage({user,onLogin,requestsVersion=0,onIncoming}){
  // A new request noticed elsewhere in the app reloads this page; the badge follows what is shown here.
  useEffect(()=>{if(requestsVersion)c.refresh();},[requestsVersion]);
  useEffect(()=>{if(!c.gate)onIncoming?.(c.incoming.length);},[c.incoming.length,c.gate]);
- const [target,setTarget]=useState(''),[editingId,setEditingId]=useState(null),[copied,setCopied]=useState(false);
+ const [target,setTarget]=useState(''),[editingId,setEditingId]=useState(null),[copied,setCopied]=useState(false),[inviting,setInviting]=useState(false);
  const {social,me,busy,act,refresh,friends,incoming,outgoing}=c;
  const myId=social.profiles.find(p=>p.id===me)?.handle;
  // A brand-new account may not have its profile (and user ID) yet: create it once, then reload.
@@ -83,7 +84,9 @@ export function FriendsPage({user,onLogin,requestsVersion=0,onIncoming}){
     <button className="primary" disabled={busy} type="submit">Add</button>
    </form>
    <p className="muted small">Ask for their user ID (shown on their Friends page), or use their email. They need to have signed in once.</p>
+   <div className="invite-cta"><span className="muted small">Not on papertrail yet?</span><button disabled={busy} onClick={()=>setInviting(true)}><Mail size={14}/>Invite by email</button></div>
   </aside>
+  {inviting&&<InviteDialog kind="friend" inviterName={displayName(c.profile(me))} onClose={()=>{setInviting(false);refresh();}}/>}
   <section className="friends-main">
    <Feedback c={c}/>
    {incoming.length>0&&<div className="goal-panel"><div className="panel-title"><span><UserPlus size={15}/>requests for you [{incoming.length}]</span></div><ul className="people">{incoming.map(id=><PersonRow key={id} c={c} id={id}><button className="primary" disabled={busy} aria-label={`Accept ${name(id)}`} onClick={()=>act(async()=>{await respondFriend(id,true);return `You and ${name(id)} are now friends.`;})}><Check size={14}/>Accept</button><button disabled={busy} aria-label={`Decline ${name(id)}`} onClick={()=>act(()=>respondFriend(id,false))}>Decline</button></PersonRow>)}</ul></div>}
@@ -96,12 +99,13 @@ export function FriendsPage({user,onLogin,requestsVersion=0,onIncoming}){
  </div>;
 }
 
-export function GroupsPage({user,library,onAddPaper,onNewPaper,onLogin,onFriends,sharesVersion=0}){
+export function GroupsPage({user,library,onAddPaper,onNewPaper,onLogin,onFriends,sharesVersion=0,openGroup}){
  const c=useCircle(user);
  const {social,me,busy,act,profile,friends}=c;
  const [active,setActive]=useState(null),[loaded,setLoaded]=useState({group:null,rows:[]}),[sharesLoading,setSharesLoading]=useState(false);
  const [groupName,setGroupName]=useState(''),[viewing,setViewing]=useState(null),[picking,setPicking]=useState(false);
  const shareRequest=useRef(0);
+ useEffect(()=>{if(openGroup?.id)setActive(openGroup.id);},[openGroup]);
  const group=social.groups.find(g=>g.id===active)||null;
  const membersOf=id=>social.members.filter(m=>m.group_id===id).map(m=>m.user_id);
  const members=group?membersOf(group.id):[];
@@ -137,24 +141,33 @@ export function GroupsPage({user,library,onAddPaper,onNewPaper,onLogin,onFriends
    {!group?<div className="empty"><Users/><h3>No group selected</h3><p>Create a group on the left, add friends to it, then share papers from your library with the “Share with a group” button on a paper.</p></div>:<>
     <div className="group-head goal-panel">
      <div className="group-head-top"><div><div className="eyebrow">{members.length} {members.length===1?'member':'members'} · {tiles.length} {tiles.length===1?'paper':'papers'} · up to {MAX_SHARERS} people per paper</div><h2>{group.name}</h2></div>
-      {owner?<button className="danger" disabled={busy} onClick={()=>c.setConfirm({title:'Delete group?',body:`Delete “${group.name}” for everyone? Shared papers in it are removed; everyone's own libraries are untouched.`,label:'Delete group',run:()=>deleteGroup(group.id)})}><Trash2 size={15}/>Delete group</button>
-       :<button disabled={busy} onClick={()=>c.setConfirm({title:'Leave group?',body:`Leave “${group.name}”? Papers you shared here are removed from it.`,label:'Leave group',run:()=>removeMember(group.id,me)})}><LogOut size={15}/>Leave group</button>}
+      <button onClick={()=>setPicking('info')}><Info size={15}/>Group info</button>
      </div>
-     <ul className="member-row" aria-label="Members">{[...members].sort((a,b)=>(b===group.owner_id)-(a===group.owner_id)||(roles[b]==='admin')-(roles[a]==='admin')).map(id=>{const may=memberActions({me,ownerId:group.owner_id,roles,target:id}),role=roleLabel(id,group.owner_id,roles);return <li key={id} className={`member-chip ${role}`}><Avatar profile={profile(id)} size={24}/><span>{id===me?'you':name(id)}</span>
-      {role!=='member'&&<span className="role-badge" title={role==='owner'?'Owner: created the group; always an admin':'Admin: can add and remove people'}>{role==='owner'?<Crown size={11}/>:<ShieldCheck size={11}/>}{role}</span>}
-      {may.promote&&<button className="icon-button" aria-label={`Make ${name(id)} an admin`} title="Make admin" disabled={busy} onClick={()=>act(async()=>{await setMemberRole(group.id,id,'admin');return `${name(id)} is now an admin of “${group.name}”.`;})}><ShieldPlus size={14}/></button>}
-      {may.demote&&<button className="icon-button" aria-label={`Make ${name(id)} a member`} title="Remove admin rights" disabled={busy} onClick={()=>act(async()=>{await setMemberRole(group.id,id,'member');return `${name(id)} is now a member of “${group.name}”.`;})}><ShieldMinus size={14}/></button>}
-      {may.remove&&<button className="icon-button" aria-label={`Remove ${name(id)} from group`} title="Remove from group" disabled={busy} onClick={()=>c.setConfirm({title:'Remove from group?',body:`Remove ${name(id)} from “${group.name}”? Papers they shared here are removed too.`,label:'Remove',run:()=>removeMember(group.id,id).then(reloadShares)})}><X size={13}/></button>}</li>;})}</ul>
-     {!admin&&<p className="muted small">You're a member: you can share papers and leave. Admins add and remove people.</p>}
-     {admin&&<div className="group-actions">{friends.length?<button disabled={busy} onClick={()=>setPicking('people')}><UserPlus size={15}/>Add people</button>
-      :<span className="muted small">No friends to add yet. <button className="text-button link" onClick={onFriends}>Add friends</button></span>}</div>}
+     <button className="member-stack" aria-label={`${members.length} members: open group info`} onClick={()=>setPicking('info')}><span className="stacked">{members.slice(0,6).map(id=><Avatar key={id} profile={profile(id)} size={26}/>)}</span>{members.length>6&&<small>+{members.length-6}</small>}<small>{members.map(id=>id===me?'you':name(id)).slice(0,3).join(', ')}{members.length>3?` and ${members.length-3} more`:''}</small></button>
     </div>
     <div className="section-heading"><h2>shared papers <span>[{tiles.length}]</span></h2>{sharesLoading&&<span className="subtle">loading…</span>}</div>
-    {tiles.length?<div className="paper-grid shared-grid">{tiles.map(t=><SharedTile key={t.id} tile={t} me={me} profile={profile} library={library} busy={busy} onView={setViewing} onAdd={onAddPaper} onUnshare={v=>act(async()=>{await unshare(v.group_id,me,v.tile_id);await reloadShares();return 'Removed your copy from the group.';})} onTakeDown={admin?v=>c.setConfirm({title:'Take down this version?',body:`Remove ${name(v.user_id)}'s version of “${v.paper?.title}” from “${group.name}”? Their own library is not affected.`,label:'Take down',run:()=>unshare(v.group_id,v.user_id,v.tile_id).then(reloadShares)}):null}/>)}</div>
+    {tiles.length?<div className="paper-grid shared-grid">{tiles.map(t=><SharedTile key={t.id} tile={t} me={me} profile={profile} library={library} busy={busy} onView={setViewing} onAdd={onAddPaper} onUnshare={v=>c.setConfirm({title:'Unshare this paper?',body:`Remove your version of “${v.paper?.title}” from “${group.name}”? Members lose access to your notes and PDF for it. Your own library is not affected.`,label:'Unshare',run:async()=>{await unshare(v.group_id,me,v.tile_id);await reloadShares();return 'Removed your copy from the group.';}})} onTakeDown={admin?v=>c.setConfirm({title:'Take down this version?',body:`Remove ${name(v.user_id)}'s version of “${v.paper?.title}” from “${group.name}”? Their own library is not affected.`,label:'Take down',run:()=>unshare(v.group_id,v.user_id,v.tile_id).then(reloadShares)}):null}/>)}</div>
      :!sharesLoading&&<div className="empty"><BookOpen/><h3>Nothing shared yet</h3><p>Open a paper in your library and choose “Share with a group”.</p></div>}
    </>}
   </section>
   {group&&<button className="fab" aria-label={`Add papers to ${group.name}`} title="Add papers to this group" onClick={()=>setPicking(true)}><Plus size={26}/></button>}
+  {picking==='info'&&group&&<Modal title={group.name} wide onClose={()=>setPicking(false)}><div className="modal-body group-info">
+   <div className="eyebrow">{members.length} {members.length===1?'member':'members'} · {tiles.length} {tiles.length===1?'paper':'papers'} · you're {roleLabel(me,group.owner_id,roles)}</div>
+   <h3>Members</h3>
+   <ul className="member-row member-list" aria-label="Members">{[...members].sort((a,b)=>(b===group.owner_id)-(a===group.owner_id)||(roles[b]==='admin')-(roles[a]==='admin')).map(id=>{const may=memberActions({me,ownerId:group.owner_id,roles,target:id}),role=roleLabel(id,group.owner_id,roles);return <li key={id} className={`member-chip ${role}`}><Avatar profile={profile(id)} size={24}/><span>{id===me?'you':name(id)}</span>
+      {role!=='member'&&<span className="role-badge" title={role==='owner'?'Owner: created the group; always an admin':'Admin: can add and remove people'}>{role==='owner'?<Crown size={11}/>:<ShieldCheck size={11}/>}{role}</span>}
+      {may.promote&&<button className="icon-button" aria-label={`Make ${name(id)} an admin`} title="Make admin" disabled={busy} onClick={()=>act(async()=>{await setMemberRole(group.id,id,'admin');return `${name(id)} is now an admin of “${group.name}”.`;})}><ShieldPlus size={14}/></button>}
+      {may.demote&&<button className="icon-button" aria-label={`Make ${name(id)} a member`} title="Remove admin rights" disabled={busy} onClick={()=>act(async()=>{await setMemberRole(group.id,id,'member');return `${name(id)} is now a member of “${group.name}”.`;})}><ShieldMinus size={14}/></button>}
+      {may.remove&&<button className="icon-button" aria-label={`Remove ${name(id)} from group`} title="Remove from group" disabled={busy} onClick={()=>c.setConfirm({title:'Remove from group?',body:`Remove ${name(id)} from “${group.name}”? Papers they shared here are removed too.`,label:'Remove',run:()=>removeMember(group.id,id).then(reloadShares)})}><X size={13}/></button>}</li>;})}</ul>
+   {!admin&&<p className="muted small">You're a member: you can share papers and leave. Admins add and remove people.</p>}
+     {admin&&<div className="group-actions">{friends.length?<button disabled={busy} onClick={()=>setPicking('people')}><UserPlus size={15}/>Add people</button>
+      :<span className="muted small">No friends to add yet. <button className="text-button link" onClick={onFriends}>Add friends</button></span>}<button disabled={busy} onClick={()=>setPicking('invite')}><Mail size={15}/>Invite by email</button></div>}
+    
+   <div className="modal-actions group-info-actions">{owner?<button className="danger" disabled={busy} onClick={()=>c.setConfirm({title:'Delete group?',body:`Delete “${group.name}” for everyone? Shared papers in it are removed; everyone's own libraries are untouched.`,label:'Delete group',run:()=>deleteGroup(group.id)})}><Trash2 size={15}/>Delete group</button>
+       :<button disabled={busy} onClick={()=>c.setConfirm({title:'Leave group?',body:`Leave “${group.name}”? Papers you shared here are removed from it.`,label:'Leave group',run:()=>removeMember(group.id,me)})}><LogOut size={15}/>Leave group</button>}
+     <button onClick={()=>setPicking(false)}>Done</button></div>
+  </div></Modal>}
+  {picking==='invite'&&group&&<InviteDialog kind="group" target={group.id} targetName={group.name} inviterName={displayName(profile(me))} onClose={()=>{setPicking('info');c.refresh();}}/>}
   {picking==='people'&&group&&<FriendPicker title={`Add people to ${group.name}`} what="group" friends={friends} members={members} profile={profile} onClose={()=>setPicking(false)} onAdd={async id=>{await addMember(group.id,id);await c.refresh();}}/>}
   {picking===true&&group&&<AddPapersDialog group={group} library={library} shares={shares} me={me} onChanged={reloadShares} onNew={()=>{setPicking(false);onNewPaper(group.id);}} onClose={()=>setPicking(false)}/>}
   {viewing&&<VersionModal version={viewing} profile={profile(viewing.user_id)} mine={viewing.user_id===me} onClose={()=>setViewing(null)}/>}
@@ -169,7 +182,8 @@ function AddPapersDialog({group,library,shares,me,onChanged,onNew,onClose}){
  const q=query.trim().toLowerCase();
  const papers=library.filter(p=>!p.sample&&(!q||[p.title,p.authors,p.venue,...(p.groups||[])].join(' ').toLowerCase().includes(q)))
   .sort((a,b)=>mine.has(String(b.id))-mine.has(String(a.id))||String(b.addedAt).localeCompare(String(a.addedAt)));
- async function toggle(p){const row=mine.get(String(p.id));setBusyId(p.id);setError('');try{if(row)await unshare(group.id,me,row.tile_id);else await sharePaper(group.id,p,include);await onChanged();}catch(e){setError(e.message);}finally{setBusyId('');}}
+ const [confirming,setConfirming]=useState(null);
+ async function toggle(p,confirmed=false){const row=mine.get(String(p.id));if(row&&!confirmed){setConfirming(p);return;}setBusyId(p.id);setError('');try{if(row)await unshare(group.id,me,row.tile_id);else await sharePaper(group.id,p,include);await onChanged();}catch(e){setError(e.message);}finally{setBusyId('');}}
  return <Modal title={`Add papers to ${group.name}`} wide onClose={onClose}><div className="modal-body">
   <div className="picker-top"><label className="search"><Search size={16}/><input aria-label="Search your library" placeholder="search your library…" value={query} onChange={e=>setQuery(e.target.value)} autoFocus/></label><button className="primary" onClick={onNew}><FilePlus size={15}/>New paper</button></div>
   <ShareOptions value={include} onChange={setInclude} note="Applies to papers you share below. The summary is always shared. Papers without an uploaded PDF share the rest."/>
@@ -177,6 +191,7 @@ function AddPapersDialog({group,library,shares,me,onChanged,onNew,onClose}){
   {papers.length?<ul className="share-list">{papers.map(p=>{const row=mine.get(String(p.id)),ok=shareKeys(p).length>0;return <li key={p.id}><span><strong>{p.title||'Untitled'}</strong><small>{[p.venue,p.year,p.status,row&&`shared ${includeText(includeOf({include:row.paper?.include}))}`,!row&&!sharablePdf(p)&&'no PDF'].filter(Boolean).join(' · ')}{!ok&&' · add a DOI, arXiv link, or longer title to share'}</small></span>
    <button className={row?'':'primary'} disabled={!!busyId||!ok} aria-label={`${row?'Unshare':'Share'} ${p.title}`} onClick={()=>toggle(p)}>{busyId===p.id?'Saving…':row?<><Check size={14}/>Shared</>:<><Share2 size={14}/>Share</>}</button></li>;})}</ul>
   :<p className="muted">{library.some(p=>!p.sample)?'No papers match.':'Your library has no papers yet.'} Use “New paper” to add one and share it here.</p>}
+  {confirming&&<ConfirmUnshare what={confirming.title} where={group.name} onCancel={()=>setConfirming(null)} onConfirm={()=>{const p=confirming;setConfirming(null);toggle(p,true);}}/>}
   <div className="modal-actions"><button onClick={onClose}>Done</button></div>
  </div></Modal>;
 }
@@ -219,6 +234,10 @@ function VersionModal({version,profile,mine,onClose}){
 }
 
 /** Pick which groups a library paper is shared with. */
+/** A confirmation shown on top of another pop-up. */
+function ConfirmUnshare({what,where,onCancel,onConfirm}){
+ return <Modal title="Unshare this paper?" onClose={onCancel}><div className="modal-body"><p>Remove “{what}” from “{where}”? Members lose access to your notes and PDF for it. Your own library is not affected.</p><div className="modal-actions"><button onClick={onCancel}>Keep sharing</button><button className="danger" onClick={onConfirm}>Unshare</button></div></div></Modal>;
+}
 /** What goes along with the summary: both ticked by default. */
 function ShareOptions({value,onChange,pdfAvailable=true,note}){
  const set=(k,v)=>onChange({...value,[k]:v});
@@ -238,7 +257,7 @@ function StarRow({value,size=12}){return <span className="stars" aria-hidden="tr
 export function ShareDialog({paper,user,onClose}){
  const [social,refresh]=useSocial(user);
  const hasPdf=!!sharablePdf(paper);
- const [include,setInclude]=useState({...SHARE_ALL});
+ const [include,setInclude]=useState({...SHARE_ALL}),[confirming,setConfirming]=useState(null);
  const [shared,setShared]=useState(null),[busy,setBusy]=useState(''),[error,setError]=useState('');
  const loadStatus=useCallback(async()=>{try{setShared(await sharesOf(paper));}catch(e){setError(e.message);}},[paper]);
  useEffect(()=>{loadStatus();},[loadStatus]);
@@ -256,8 +275,9 @@ export function ShareDialog({paper,user,onClose}){
   :<ul className="share-list">{social.groups.map(g=>{const rows=shared.filter(r=>r.group_id===g.id),mine=rows.find(r=>r.user_id===user.id),count=new Set(rows.map(r=>r.user_id)).size,full=!mine&&count>=MAX_SHARERS,was=mine&&includeOf({include:mine.include});
    return <li key={g.id}><span><strong>{g.name}</strong><small>{mine?`shared ${includeText({...was,pdf:was.pdf&&hasPdf})} · `:''}{count?`${count}/${MAX_SHARERS} people shared this paper`:'not shared here yet'}</small></span>
     <span className="share-buttons">{mine&&!sameInclude({...was,pdf:was.pdf&&hasPdf},effective)&&<button className="primary" disabled={!!busy} aria-label={`Update what is shared with ${g.name}`} onClick={()=>run(g,()=>sharePaper(g.id,paper,effective))}>Update</button>}
-     {mine?<button disabled={!!busy} aria-label={`Unshare from ${g.name}`} onClick={()=>run(g,()=>unshare(g.id,user.id,mine.tile_id))}>{busy===g.id?'Saving…':<><Check size={14}/>Shared</>}</button>
+     {mine?<button disabled={!!busy} aria-label={`Unshare from ${g.name}`} onClick={()=>setConfirming({group:g,tile:mine.tile_id})}>{busy===g.id?'Saving…':<><Check size={14}/>Shared</>}</button>
       :<button className="primary" disabled={!!busy||full} aria-label={`Share to ${g.name}`} onClick={()=>run(g,()=>sharePaper(g.id,paper,effective))}>{busy===g.id?'Saving…':full?'Full':<><Share2 size={14}/>Share</>}</button>}</span></li>;})}</ul>}
+  {confirming&&<ConfirmUnshare what={paper.title} where={confirming.group.name} onCancel={()=>setConfirming(null)} onConfirm={()=>{const x=confirming;setConfirming(null);run(x.group,()=>unshare(x.group.id,user.id,x.tile));}}/>}
   <div className="modal-actions"><button onClick={onClose}>Done</button></div>
  </div></Modal>;
 }
@@ -315,5 +335,30 @@ export function FriendPicker({title,what,friends,members,profile,onAdd,onClose})
    :<p className="muted">{friends.length?'No friends match that search.':'You have no friends to add yet. Add some on the Friends page first.'}</p>}
   <p className="muted small">Only friends can be added. Find new people by user ID on the Friends page.</p>
   <div className="modal-actions"><button onClick={onClose} disabled={!!adding}>Done</button></div>
+ </div></Modal>;
+}
+
+/**
+ * Invite someone by email to papertrail (friend), a group, or a project. The server emails it from
+ * pleasejoin@papertrail.blog; if that isn't possible, the link can be copied or sent from your own email app.
+ */
+export function InviteDialog({kind,target=null,targetName='',inviterName,onClose}){
+ const [email,setEmail]=useState(''),[busy,setBusy]=useState(false),[error,setError]=useState(''),[result,setResult]=useState(null),[pending,setPending]=useState([]),[copied,setCopied]=useState('');
+ const load=useCallback(async()=>{try{setPending(await listInvites(kind,target));}catch{/* invites not set up yet */}},[kind,target]);
+ useEffect(()=>{load();},[load]);
+ async function send(e){e.preventDefault();setBusy(true);setError('');setResult(null);try{const inv=await createInvite(email.trim(),kind,target);const problem=await emailInvite(inv.id);setResult({...inv,problem});setEmail('');await load();}catch(err){setError(err.message||'Could not create the invite.');}finally{setBusy(false);}}
+ const mailto=inv=>{const m=inviteEmail({inviterName,kind,targetName,link:inviteLink(inv.token),expiresAt:inv.expires_at});return `mailto:${encodeURIComponent(inv.email)}?subject=${encodeURIComponent(m.subject)}&body=${encodeURIComponent(m.text)}`;};
+ const copy=inv=>navigator.clipboard?.writeText(inviteLink(inv.token)).then(()=>{setCopied(inv.id);setTimeout(()=>setCopied(''),1500);}).catch(()=>{});
+ const date=iso=>new Date(iso).toLocaleDateString(undefined,{month:'short',day:'numeric'});
+ return <Modal title="Invite by email" onClose={()=>{if(!busy)onClose();}}><div className="modal-body invite-dialog">
+  <p>Invite someone to {inviteWhat(kind,targetName)}. They get an email from <b>pleasejoin@papertrail.blog</b> with a link that works once, for 7 days, when they sign in with that email address. Accepting also makes you friends.</p>
+  <form className="inline-form" onSubmit={send}><input type="email" aria-label="Email to invite" placeholder="name@university.edu" value={email} onChange={e=>setEmail(e.target.value)} required autoFocus/><button className="primary" disabled={busy||!email.trim()} type="submit">{busy?'Sending…':<><Mail size={15}/>Send invite</>}</button></form>
+  {error&&<div className="alert error" role="alert">{error}</div>}
+  {result&&(result.problem
+   ?<div className="invite-fallback" role="status"><strong>Invite ready, but the email didn't go out.</strong><span>{result.problem} You can send it yourself:</span><div className="share-buttons"><button onClick={()=>copy(result)}>{copied===result.id?<><Check size={14}/>Copied</>:'Copy invite link'}</button><a className="button" href={mailto(result)}>Open in email app</a></div></div>
+   :<div className="alert" role="status">Invite emailed to {result.email}.</div>)}
+  {pending.length>0&&<><h3>Waiting to be accepted</h3><ul className="share-list">{pending.map(inv=><li key={inv.id}><span><strong>{inv.email}</strong><small>{inv.emailed_at?'emailed':'not emailed yet'} · expires {date(inv.expires_at)}</small></span>
+   <span className="share-buttons"><button onClick={()=>copy(inv)} aria-label={`Copy invite link for ${inv.email}`}>{copied===inv.id?'Copied':'Copy link'}</button><a className="button" href={mailto(inv)} aria-label={`Email ${inv.email} from your email app`}>Email app</a><button className="danger" aria-label={`Cancel invite for ${inv.email}`} onClick={async()=>{try{await cancelInvite(inv.id);await load();}catch(err){setError(err.message);}}}>Cancel</button></span></li>)}</ul></>}
+  <div className="modal-actions"><button onClick={onClose} disabled={busy}>Done</button></div>
  </div></Modal>;
 }

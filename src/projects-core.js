@@ -65,6 +65,11 @@ export const projectPapers = (project, papers) => {
   const byId = new Map(papers.map(p => [p.id, p]));
   return (project.paperIds || []).map(id => byId.get(id)).filter(Boolean);
 };
+/** Projects that include this library paper: by id (private projects) or by DOI/arXiv/title match (shared ones). */
+export function projectsForPaper(paper, projects) {
+  const keys = new Set(paperKeys(paper));
+  return projects.filter(p => (p.paperIds || []).includes(paper.id) || (p.paperRefs || []).some(r => (r.keys || []).some(k => keys.has(k))));
+}
 /** What a shared project stores about a paper, so every member can see it. */
 export function paperRef(paper) {
   const pick = k => String(paper?.[k] || '').trim().slice(0, k === 'title' ? 300 : 200);

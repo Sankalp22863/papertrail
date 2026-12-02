@@ -13,6 +13,9 @@
 --    admins and delete the group. Leaving or being removed deletes your shares there.
 --  * Shared projects: the owner adds friends; every member edits the project (saves are
 --    versioned, so simultaneous edits never overwrite each other); only the owner deletes it.
+--  * Email invites: anyone can invite a friend; group admins invite to their group; project owners
+--    to their shared project. An invite works once, for 7 days, and only for the invited email
+--    address; accepting it also makes the two people friends. At most 20 invites per person per day.
 --  * Every account gets a unique user ID (e.g. ada_4821) that friends can use instead of an email.
 
 create table if not exists public.profiles (
@@ -437,3 +440,106 @@ grant execute on function public.can_read_shared_pdf(text) to authenticated;
 drop policy if exists "Group members read shared PDFs" on storage.objects;
 create policy "Group members read shared PDFs" on storage.objects for select to authenticated
   using (bucket_id = 'papers' and public.can_read_shared_pdf(name));
+
+-- ===== Email invites =====
+create table if not exists public.invites (
+  id uuid primary key default gen_random_uuid(),
+  token text not null unique default replace(gen_random_uuid()::text || gen_random_uuid()::text, '-', ''),
+  inviter uuid not null references auth.users(id) on delete cascade,
+  email text not null check (char_length(email) <= 254 and email ~ '^[^@[:space:]]+@[^@[:space:]]+\.[^@[:space:]]+$'),
+  kind text not null check (kind in ('friend', 'group', 'project')),
+  target uuid,
+  target_name text not null default '',
+  created_at timestamptz not null default now(),
+  expires_at timestamptz not null default now() + interval '7 days',
+  emailed_at timestamptz,
+  accepted_at timestamptz,
+  accepted_by uuid references auth.users(id) on delete set null,
+  cancelled_at timestamptz,
+  check ((kind = 'friend') = (target is null))
+);
+create index if not exists invites_inviter on public.invites (inviter, created_at);
+alter table public.invites enable row level security;
+revoke all on public.invites from anon, authenticated;
+grant select on public.invites to authenticated;
+drop policy if exists "Inviters see own invites" on public.invites;
+create policy "Inviters see own invites" on public.invites for select to authenticated using (inviter = (select auth.uid()));
+
+-- Creates (or reuses) an invite. Group invites need the caller to be a group admin; project invites, the owner.
+create or replace function public.create_invite(invite_email text, invite_kind text, invite_target uuid default null) returns jsonb
+language plpgsql security definer set search_path = '' as $$
+declare me uuid := auth.uid(); addr text := lower(btrim(coalesce(invite_email, ''))); label text := ''; found_invite public.invites;
+begin
+  if me is null then raise exception 'Sign in to invite people.'; end if;
+  if addr !~ '^[^@[:space:]]+@[^@[:space:]]+\.[^@[:space:]]+$' or char_length(addr) > 254 then raise exception 'Enter a valid email address.'; end if;
+  if addr = (select lower(email) from auth.users where id = me) then raise exception 'That is your own email.'; end if;
+  if invite_kind = 'friend' then invite_target := null;
+  elsif invite_kind = 'group' then
+    if not public.is_group_admin(invite_target) then raise exception 'Only group admins can invite people to a group.'; end if;
+    select name into label from public.reading_groups where id = invite_target;
+  elsif invite_kind = 'project' then
+    if not public.is_project_owner(invite_target) then raise exception 'Only the project owner can invite people to it.'; end if;
+    select left(coalesce(data->>'title', 'a project'), 120) into label from public.shared_projects where id = invite_target;
+  else raise exception 'Unknown invite type.'; end if;
+  -- Reuse a live invite for the same person and place rather than making another.
+  select * into found_invite from public.invites where inviter = me and email = addr and kind = invite_kind
+    and target is not distinct from invite_target and accepted_at is null and cancelled_at is null and expires_at > now()
+    order by created_at desc limit 1;
+  if found_invite.id is null then
+    if (select count(*) from public.invites where inviter = me and created_at > now() - interval '1 day') >= 20 then
+      raise exception 'You have sent 20 invites today. Try again tomorrow.';
+    end if;
+    insert into public.invites (inviter, email, kind, target, target_name) values (me, addr, invite_kind, invite_target, coalesce(label, ''))
+      returning * into found_invite;
+  end if;
+  return jsonb_build_object('id', found_invite.id, 'token', found_invite.token, 'email', found_invite.email, 'emailed_at', found_invite.emailed_at, 'expires_at', found_invite.expires_at);
+end $$;
+
+-- Cancelling keeps the row, so it still counts toward the daily limit.
+create or replace function public.cancel_invite(invite_id uuid) returns void
+language plpgsql security definer set search_path = '' as $$
+begin
+  update public.invites set cancelled_at = now() where id = invite_id and inviter = auth.uid() and accepted_at is null and cancelled_at is null;
+  if not found then raise exception 'That invite can no longer be cancelled.'; end if;
+end $$;
+
+-- Accepts an invite for the signed-in account: makes the two people friends and, for group and
+-- project invites, adds the invitee if the inviter is still allowed to.
+create or replace function public.accept_invite(invite_token text) returns jsonb
+language plpgsql security definer set search_path = '' as $$
+declare me uuid := auth.uid(); my_email text; inv public.invites; masked text; joined boolean := false;
+begin
+  if me is null then raise exception 'Sign in to accept this invite.'; end if;
+  select * into inv from public.invites where token = invite_token for update;
+  if inv.id is null then raise exception 'This invite link is not valid.'; end if;
+  if inv.cancelled_at is not null then raise exception 'This invite was cancelled.'; end if;
+  if inv.accepted_at is not null then
+    if inv.accepted_by = me then return jsonb_build_object('kind', inv.kind, 'target', inv.target, 'name', inv.target_name, 'already', true); end if;
+    raise exception 'This invite has already been used.';
+  end if;
+  if inv.expires_at < now() then raise exception 'This invite has expired. Ask for a new one.'; end if;
+  select lower(email) into my_email from auth.users where id = me;
+  if my_email is distinct from inv.email then
+    masked := left(inv.email, 1) || '***@' || split_part(inv.email, '@', 2);
+    raise exception 'This invite was sent to %. Sign in with that Google account to accept it.', masked;
+  end if;
+  if inv.inviter = me then raise exception 'You can''t accept your own invite.'; end if;
+  perform public.ensure_profile(me);
+  perform public.ensure_profile(inv.inviter);
+  -- Friendship: upgrade a waiting request in either direction, or create one.
+  update public.friendships set status = 'accepted'
+    where (requester = inv.inviter and addressee = me) or (requester = me and addressee = inv.inviter);
+  if not found then insert into public.friendships (requester, addressee, status) values (inv.inviter, me, 'accepted'); end if;
+  -- Membership, only if the inviter still has the right to add people.
+  if inv.kind = 'group' and exists (select 1 from public.reading_group_members where group_id = inv.target and user_id = inv.inviter and role = 'admin') then
+    insert into public.reading_group_members (group_id, user_id) values (inv.target, me) on conflict do nothing; joined := true;
+  elsif inv.kind = 'project' and exists (select 1 from public.shared_projects where id = inv.target and owner_id = inv.inviter) then
+    insert into public.project_members (project_id, user_id) values (inv.target, me) on conflict do nothing; joined := true;
+  end if;
+  update public.invites set accepted_at = now(), accepted_by = me where id = inv.id;
+  return jsonb_build_object('kind', inv.kind, 'target', inv.target, 'name', inv.target_name, 'joined', joined or inv.kind = 'friend',
+    'inviter', (select coalesce(nullif(display_name, ''), handle) from public.profiles where id = inv.inviter));
+end $$;
+
+revoke all on function public.create_invite(text, text, uuid), public.cancel_invite(uuid), public.accept_invite(text) from public, anon, authenticated;
+grant execute on function public.create_invite(text, text, uuid), public.cancel_invite(uuid), public.accept_invite(text) to authenticated;

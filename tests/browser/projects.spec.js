@@ -50,6 +50,9 @@ test('a project runs from a template through its workflow, links, papers, and sn
  await page.screenshot({path:'test-results/project-papers.png'});
  await pick.getByRole('button',{name:'Save (2)'}).click();
  await expect(page.getByRole('button',{name:/Attention Is All You Need/})).toBeVisible();
+ // Long paper lists scroll inside the panel instead of stretching the page.
+ expect(await page.locator('.project-papers').evaluate(el=>getComputedStyle(el).overflowY)).toBe('auto');
+ expect(await page.locator('.project-papers').evaluate(el=>parseFloat(getComputedStyle(el).maxHeight))).toBeLessThanOrEqual(340);
 
  // A snapshot records today's state plus notes and links.
  await page.getByRole('button',{name:'Take snapshot'}).click();
@@ -97,5 +100,42 @@ test('a project runs from a template through its workflow, links, papers, and sn
  await page.getByRole('button',{name:'Delete project'}).click();
  await page.getByRole('dialog',{name:'Delete this project?'}).getByRole('button',{name:'Delete project'}).click();
  await expect(page.getByRole('heading',{name:'No projects yet'})).toBeVisible();
+ expect(errors).toEqual([]);
+});
+test('paper cards show project tags; several projects collapse into a list',async({page})=>{
+ const errors=[];page.on('pageerror',e=>errors.push(e.message));
+ await page.goto('/');
+ async function project(name,papers){
+  await page.getByRole('button',{name:'Projects',exact:true}).click();
+  await page.getByRole('button',{name:'New project'}).first().click();
+  const create=page.getByRole('dialog',{name:'New project'});
+  await create.getByLabel('Project name').fill(name);
+  await create.getByRole('button',{name:'Create project'}).click();
+  await expect(page.getByRole('heading',{name})).toBeVisible();
+  await page.getByRole('button',{name:'Choose papers'}).click();
+  const pick=page.getByRole('dialog',{name:'Papers in this project'});
+  for(const p of papers)await pick.getByRole('checkbox',{name:p}).check();
+  await pick.getByRole('button',{name:/^Save/}).click();
+ }
+ await project('Attention costs',[/Attention Is All You Need/,/FlashAttention/]);
+ await project('Memory survey',[/FlashAttention/]);
+ await page.getByRole('button',{name:/^Library/}).click();
+ // One project: a chip with its name.
+ const attention=page.locator('.card-wrap').filter({hasText:'Attention Is All You Need'});
+ await expect(attention.getByRole('button',{name:'Open project “Attention costs”'})).toBeVisible();
+ // Two projects: "2 projects", which opens the list.
+ const flash=page.locator('.card-wrap').filter({hasText:'FlashAttention'});
+ await flash.getByRole('button',{name:'2 projects'}).click();
+ const menu=page.getByRole('menu',{name:'Projects with this paper'});
+ await expect(menu.getByRole('menuitem')).toHaveCount(2);
+ await page.screenshot({path:'test-results/project-tags.png'});
+ await menu.getByRole('menuitem',{name:/Memory survey/}).click();
+ await expect(page.getByRole('heading',{name:'Memory survey'})).toBeVisible();
+ // The paper details list every project.
+ await page.getByRole('button',{name:/^Library/}).click();
+ await flash.locator('.paper-card').click();
+ await expect(page.getByRole('dialog',{name:'Paper notes'}).getByRole('button',{name:/Open project/})).toHaveCount(2);
+ await page.getByRole('dialog',{name:'Paper notes'}).getByRole('button',{name:'Open project “Attention costs”'}).click();
+ await expect(page.getByRole('heading',{name:'Attention costs'})).toBeVisible();
  expect(errors).toEqual([]);
 });

@@ -165,4 +165,44 @@ check authenticated $A 1     "the owner deletes the group"               "with d
 check authenticated $A ok    "with no shared group left, A can unfriend u5" "select public.remove_friend('$(U 5)');"
 check authenticated $B 0     "deleting the group removes every share"    "set role postgres; select count(*) from public.group_shares;"
 check anon ""          error "logged-out visitors cannot call the share RPC" "select public.share_paper('$G','p',array['title:abcdefgh'],'{}');"
+# Email invites.
+G2=$(psql -h 127.0.0.1 -p "$PORT" -U postgres -tAq -c "set role authenticated; select set_config('request.jwt.claim.sub','$A',false); select public.create_reading_group('Invite club');" | tail -1)
+PJ2=$(psql -h 127.0.0.1 -p "$PORT" -U postgres -tAq -c "set role authenticated; select set_config('request.jwt.claim.sub','$A',false); select public.create_shared_project('{\"title\":\"Invite project\"}');" | tail -1)
+P -c "insert into public.reading_group_members(group_id,user_id) values ('$G2','$(U 8)');" >/dev/null
+INV() { psql -h 127.0.0.1 -p "$PORT" -U postgres -tAq -c "set role authenticated; select set_config('request.jwt.claim.sub','$1',false); select (public.create_invite('$2','$3',$4))->>'token';" | tail -1; }
+check authenticated $(U 8) error "a plain member cannot invite to the group"  "select public.create_invite('new@example.test','group','$G2');"
+check authenticated $(U 8) error "a non-owner cannot invite to the project"   "select public.create_invite('new@example.test','project','$PJ2');"
+check authenticated $A error "invites need a valid email"                     "select public.create_invite('not-an-email','friend');"
+check authenticated $A error "you cannot invite yourself"                     "select public.create_invite('A@example.test','friend');"
+T1=$(INV $A 'u12@example.test' group "'$G2'")
+T1B=$(INV $A 'U12@Example.test' group "'$G2'")
+check authenticated $A 1     "re-inviting the same person reuses the invite" "select count(*) from public.invites where email='u12@example.test' and kind='group';"
+[[ "$T1" == "$T1B" ]] && echo "ok    the same link comes back" || { echo "FAIL  the same link comes back"; fails=$((fails+1)); }
+check authenticated $B 0     "others cannot read invite tokens"               "select count(*) from public.invites;"
+check authenticated $(U 11) error "the wrong account cannot accept"           "select public.accept_invite('$T1');"
+check authenticated "$(U 12)" ok "the invited account accepts"                "select public.accept_invite('$T1');"
+check authenticated "$(U 12)" member "accepting joins the group as a member"  "select role from public.reading_group_members where group_id='$G2' and user_id='$(U 12)';"
+check authenticated "$(U 12)" accepted "accepting makes them friends"         "select status from public.friendships where (requester='$A' and addressee='$(U 12)') or (requester='$(U 12)' and addressee='$A');"
+check authenticated "$(U 12)" ok "accepting twice is harmless"                "select public.accept_invite('$T1');"
+check authenticated $C error "a used invite cannot be reused"                 "select public.accept_invite('$T1');"
+T2=$(INV $A 'u12@example.test' project "'$PJ2'")
+check authenticated "$(U 12)" ok "a project invite works too"                 "select public.accept_invite('$T2');"
+check authenticated "$(U 12)" 1 "and adds them to the project"                "select count(*) from public.project_members where project_id='$PJ2' and user_id='$(U 12)';"
+T3=$(INV $A 'c@example.test' friend null)
+P -c "insert into public.friendships values ('$C','$A','pending') on conflict do nothing;" >/dev/null 2>&1 || true
+check authenticated $A ok    "the inviter can cancel"                          "select public.cancel_invite((select id from public.invites where token='$T3'));"
+check authenticated $C error "a cancelled invite is refused"                  "select public.accept_invite('$T3');"
+T4=$(INV $A 'c@example.test' friend null)
+P -c "update public.invites set expires_at=now()-interval '1 minute' where token='$T4';" >/dev/null
+check authenticated $C error "an expired invite is refused"                   "select public.accept_invite('$T4');"
+T5=$(INV $A 'c@example.test' friend null)
+check authenticated $C ok    "a friend invite upgrades a waiting request"      "select public.accept_invite('$T5');"
+check authenticated $C 1     "with exactly one friendship row"                 "set role postgres; select count(*) from public.friendships where (requester='$A' and addressee='$C') or (requester='$C' and addressee='$A');"
+T6=$(INV $A 'u9@example.test' group "'$G2'")
+P -c "update public.reading_group_members set role='member' where group_id='$G2' and user_id='$A';" >/dev/null
+check authenticated "$(U 9)" false "a demoted inviter's invite adds nobody"       "select (public.accept_invite('$T6'))->>'joined';"
+for i in $(seq 1 30); do psql -h 127.0.0.1 -p "$PORT" -U postgres -tAq -c "set role authenticated; select set_config('request.jwt.claim.sub','$B',false); select public.create_invite('x$i@example.test','friend');" >/dev/null 2>&1 || true; done
+check authenticated $B 20    "at most 20 invites a day"                        "set role postgres; select count(*) from public.invites where inviter='$B';"
+check authenticated $B error "cancelling does not reset the limit"           "select public.cancel_invite((select id from public.invites where inviter='$B' limit 1)); select public.create_invite('y@example.test','friend');"
+check anon ""          error "logged-out visitors cannot accept invites"      "select public.accept_invite('$T1');"
 echo; [[ $fails == 0 ]] && echo "All RLS checks passed." || { echo "$fails RLS check(s) failed."; exit 1; }

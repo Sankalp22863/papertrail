@@ -99,3 +99,28 @@ export async function saveSharedProject(id, data, expected) { return check(await
 export async function deleteSharedProject(id) { check(await cloud.from('shared_projects').delete().eq('id', id)); }
 export async function addProjectMember(id, friend) { check(await cloud.rpc('add_project_member', {target: id, friend})); }
 export async function removeProjectMember(id, userId) { check(await cloud.from('project_members').delete().eq('project_id', id).eq('user_id', userId)); }
+
+// Email invites (see supabase/groups.sql and supabase/functions/send-invite).
+export async function createInvite(email, kind, target = null) { return check(await cloud.rpc('create_invite', {invite_email: email, invite_kind: kind, invite_target: target})); }
+export async function cancelInvite(id) { check(await cloud.rpc('cancel_invite', {invite_id: id})); }
+export async function acceptInvite(token) { return check(await cloud.rpc('accept_invite', {invite_token: token})); }
+/** My invites still waiting to be accepted, for one group/project (or friend invites when target is null). */
+export async function listInvites(kind, target = null) {
+  let q = cloud.from('invites').select('id,token,email,kind,target,created_at,expires_at,emailed_at')
+    .eq('kind', kind).is('accepted_at', null).is('cancelled_at', null).gt('expires_at', new Date().toISOString()).order('created_at', {ascending: false});
+  q = target ? q.eq('target', target) : q.is('target', null);
+  return list(check(await q));
+}
+/** Ask the server to email an invite. Returns null when it was sent, otherwise why it wasn't (the app then offers the link instead). */
+export async function emailInvite(id) {
+  try {
+    const {data, error} = await cloud.functions.invoke('send-invite', {body: {invite_id: id}});
+    if (error) {
+      let reason = '';
+      try { reason = (await error.context?.json?.())?.error || ''; } catch { /* not JSON */ }
+      return reason || 'Email sending is not set up yet.';
+    }
+    return data?.sent ? null : (data?.error || 'The email could not be sent.');
+  } catch { return 'Email sending is not available right now.'; }
+}
+export const inviteLink = token => `${location.origin}${location.pathname}?invite=${encodeURIComponent(token)}`;

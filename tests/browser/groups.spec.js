@@ -19,7 +19,7 @@ const shares=[
  ...others.map((id,i)=>({group_id:'g1',user_id:id,tile_id:'t1',paper_id:'o'+i,paper_keys:['doi:10.1145/3000001'],paper:snap(mine,{takeaway:`Reader ${i+2} notes.`}),shared_at:`2026-11-0${i+3>9?9:i+3}T00:00:00Z`})),
  {group_id:'g1',user_id:ada,tile_id:'t2',paper_id:'a-2',paper_keys:['arxiv:2205.14135'],paper:snap({title:'FlashAttention: Fast and Memory-Efficient Exact Attention',url:'https://arxiv.org/abs/2205.14135',year:'2022',venue:'NeurIPS'},{takeaway:'Tiling beats HBM traffic.',topics:['Memory systems']}),shared_at:'2026-11-20T00:00:00Z'},
 ];
-async function mock(page,shareCalls,rpcCalls=[],{pending=[{requester:bob,addressee:me,status:'pending',created_at:'2026-11-30T00:00:00Z'}],seen=true}={}){
+async function mock(page,shareCalls,rpcCalls=[],{emailWorks=true,pending=[{requester:bob,addressee:me,status:'pending',created_at:'2026-11-30T00:00:00Z'}],seen=true}={}){
  await page.route(base+'/**',async route=>{
   const url=decodeURIComponent(route.request().url());
   if(url.includes('/auth/v1/user'))return route.fulfill({json:user});
@@ -31,6 +31,10 @@ async function mock(page,shareCalls,rpcCalls=[],{pending=[{requester:bob,address
   if(url.includes('/rest/v1/profiles'))return route.fulfill({json:profiles});
   if(url.includes('/rest/v1/friendships')&&url.includes('status=eq.pending'))return route.fulfill({json:pending});
   if(url.includes('/rest/v1/friendships'))return route.fulfill({json:[{requester:me,addressee:ada,status:'accepted'},{requester:cara,addressee:me,status:'accepted'},...pending,...others.map(id=>({requester:me,addressee:id,status:'accepted'}))]});
+  if(url.includes('/rest/v1/rpc/create_invite')){const b=route.request().postDataJSON();rpcCalls.push(['create_invite',b]);return route.fulfill({json:{id:'inv-'+rpcCalls.length,token:'tok-'+rpcCalls.length,email:b.invite_email.toLowerCase(),expires_at:'2026-12-09T00:00:00Z',emailed_at:null}});}
+  if(url.includes('/rest/v1/rpc/accept_invite')){rpcCalls.push(['accept_invite',route.request().postDataJSON()]);return route.fulfill({json:{kind:'group',target:'g2',name:"Ada's circle",joined:true,inviter:'Ada Lovelace'}});}
+  if(url.includes('/functions/v1/send-invite')){rpcCalls.push(['send-invite',route.request().postDataJSON()]);return emailWorks?route.fulfill({json:{sent:true}}):route.fulfill({status:503,json:{error:'Email sending is not set up yet.'}});}
+  if(url.includes('/rest/v1/invites'))return route.fulfill({json:[]});
   for(const fn of ['add_group_member','remove_friend'])if(url.includes('/rest/v1/rpc/'+fn)){rpcCalls.push([fn,route.request().postDataJSON()]);return route.fulfill({json:null});}
   if(url.includes('/rest/v1/rpc/set_member_role')){rpcCalls.push(['set_member_role',route.request().postDataJSON()]);return route.fulfill({json:null});}
   if(url.includes('/rest/v1/reading_groups'))return route.fulfill({json:[{id:'g1',name:'Memory club',owner_id:me,created_at:'2026-10-01T00:00:00Z'},{id:'g2',name:"Ada's circle",owner_id:ada,created_at:'2026-10-02T00:00:00Z'}]});
@@ -55,7 +59,11 @@ test('group tiles show each sharer as a circle; picking one shows their version'
  await page.goto('/');
  await page.getByRole('button',{name:'Groups',exact:true}).click();
  await expect(page.getByRole('tab',{name:/Memory club/})).toHaveAttribute('aria-selected','true');
- await expect(page.getByRole('list',{name:'Members'})).toContainText('Ada Lovelace');
+ // Members live in the Group info pop-up; the tile only shows their avatars.
+ await expect(page.getByRole('list',{name:'Members'})).toHaveCount(0);
+ await page.getByRole('button',{name:'Group info',exact:true}).click();
+ await expect(page.getByRole('dialog',{name:'Memory club'}).getByRole('list',{name:'Members'})).toContainText('Ada Lovelace');
+ await page.getByRole('dialog',{name:'Memory club'}).getByRole('button',{name:'Done'}).click();
  const tile=page.getByRole('article',{name:'Efficient Memory Systems for Training'});
  const strip=tile.getByRole('tablist');
  await expect(strip.getByRole('tab')).toHaveCount(10);
@@ -69,6 +77,9 @@ test('group tiles show each sharer as a circle; picking one shows their version'
  await expect(avg).toContainText('Memory4.5(2)');
  await expect(avg).toContainText('Compilers2.0(1)');
  await expect(tile.getByRole('button',{name:'Unshare'})).toBeVisible();
+ await tile.getByRole('button',{name:'Unshare'}).click();
+ await expect(page.getByRole('dialog',{name:'Unshare this paper?'})).toContainText('“Memory club”');
+ await page.getByRole('dialog',{name:'Unshare this paper?'}).getByRole('button',{name:'Cancel'}).click();
  await expect(tile.getByText('in your library')).toBeVisible();
  await strip.getByRole('tab',{name:"Ada Lovelace's version"}).click();
  await expect(tile.getByText('Ada thinks the bandwidth model is the key idea.')).toBeVisible();
@@ -110,6 +121,17 @@ test('sharing asks what to include: annotated PDF and notes are ticked by defaul
  await expect.poll(()=>calls.length).toBe(2);
  expect(calls[1].snapshot).not.toHaveProperty('notes');
  expect(calls[1].snapshot).toMatchObject({include:{notes:false,pdf:true}});
+ // Unsharing asks first; "Keep sharing" changes nothing.
+ const deletes=[];page.on('request',r=>{if(r.method()==='DELETE'&&r.url().includes('group_shares'))deletes.push(r.url());});
+ await dialog.getByRole('button',{name:'Unshare from Memory club'}).click();
+ const confirm=page.getByRole('dialog',{name:'Unshare this paper?'});
+ await expect(confirm).toContainText('Remove “Efficient Memory Systems for Training” from “Memory club”?');
+ await confirm.getByRole('button',{name:'Keep sharing'}).click();
+ await expect(confirm).toHaveCount(0);
+ expect(deletes).toHaveLength(0);
+ await dialog.getByRole('button',{name:'Unshare from Memory club'}).click();
+ await page.getByRole('dialog',{name:'Unshare this paper?'}).getByRole('button',{name:'Unshare'}).click();
+ await expect.poll(()=>deletes.length).toBe(1);
 });
 test("a friend's version shows their notes and opens their annotated PDF",async({page})=>{
  await mock(page,[]);
@@ -202,7 +224,10 @@ test('admins manage people and versions; members cannot',async({page})=>{
  await mock(page,[],calls);
  await page.goto('/');
  await page.getByRole('button',{name:'Groups',exact:true}).click();
- const members=page.getByRole('list',{name:'Members'});
+ await page.getByRole('button',{name:'Group info',exact:true}).click();
+ const info=page.getByRole('dialog',{name:'Memory club'});
+ const members=info.getByRole('list',{name:'Members'});
+ await expect(info.getByRole('button',{name:'Delete group'})).toBeVisible();
  // In Memory club I am the owner: Ada is an admin, the rest are members.
  await expect(members.getByRole('listitem').filter({hasText:'Ada Lovelace'})).toContainText('admin');
  await expect(page.getByRole('button',{name:'Make Ada Lovelace a member'})).toBeVisible();
@@ -210,6 +235,8 @@ test('admins manage people and versions; members cannot',async({page})=>{
  await page.getByRole('button',{name:'Make Reader 2 an admin'}).click();
  await expect(page.getByRole('status')).toContainText('Reader 2 is now an admin');
  expect(calls).toEqual([['set_member_role',{target:'g1',member:others[0],new_role:'admin'}]]);
+ await page.screenshot({path:'test-results/group-info.png'});
+ await info.getByRole('button',{name:'Done'}).click();
  const tile=page.getByRole('article',{name:'Efficient Memory Systems for Training'});
  await tile.getByRole('tab',{name:"Ada Lovelace's version"}).click();
  await expect(tile.getByRole('button',{name:'Take down'})).toBeVisible();
@@ -217,12 +244,14 @@ test('admins manage people and versions; members cannot',async({page})=>{
  // In Ada's circle I am a plain member.
  await page.getByRole('tab',{name:/Ada's circle/}).click();
  await expect(page.getByRole('heading',{name:"Ada's circle"})).toBeVisible();
- await expect(page.getByText("You're a member: you can share papers and leave.")).toBeVisible();
  await expect(page.getByRole('article')).toHaveCount(0); // never Memory club's tiles
- await expect(page.getByRole('combobox',{name:'Add a friend to this group'})).toHaveCount(0);
- await expect(members.getByRole('button')).toHaveCount(0);
- await expect(page.getByRole('button',{name:'Leave group'})).toBeVisible();
- await expect(page.getByRole('button',{name:'Delete group'})).toHaveCount(0);
+ await page.getByRole('button',{name:'Group info',exact:true}).click();
+ const circle=page.getByRole('dialog',{name:"Ada's circle"});
+ await expect(circle.getByRole('list',{name:'Members'}).getByRole('button')).toHaveCount(0);
+ await expect(circle.getByRole('button',{name:'Add people'})).toHaveCount(0);
+ await expect(circle.getByRole('button',{name:'Leave group'})).toBeVisible();
+ await expect(circle.getByRole('button',{name:'Delete group'})).toHaveCount(0);
+ await expect(circle.getByText("You're a member: you can share papers and leave.")).toBeVisible();
  await page.screenshot({path:'test-results/roles-member.png'});
 });
 test('new friend requests show a badge, a bell, and a pop-up once',async({page})=>{
@@ -268,7 +297,8 @@ test('add people from a searchable pop-up; friends in a shared group cannot be r
  await mock(page,[],calls);
  await page.goto('/');
  await page.getByRole('button',{name:'Groups',exact:true}).click();
- await page.getByRole('button',{name:'Add people'}).click();
+ await page.getByRole('button',{name:'Group info',exact:true}).click();
+ await page.getByRole('dialog',{name:'Memory club'}).getByRole('button',{name:'Add people'}).click();
  const picker=page.getByRole('dialog',{name:'Add people to Memory club'});
  await expect(picker.getByRole('listitem').filter({hasText:'Ada Lovelace'})).toContainText('In this group');
  await picker.getByLabel('Search friends').fill('@cara');
@@ -287,4 +317,54 @@ test('add people from a searchable pop-up; friends in a shared group cannot be r
  await page.getByRole('button',{name:'Remove friend Cara Cache'}).click();
  await page.getByRole('dialog',{name:'Remove friend?'}).getByRole('button',{name:'Remove friend'}).click();
  await expect.poll(()=>calls.at(-1)).toEqual(['remove_friend',{other:cara}]);
+});
+test('invite by email from a group: sent, or a link to send yourself',async({page})=>{
+ const calls=[];
+ await mock(page,[],calls,{emailWorks:false});
+ await page.goto('/');
+ await page.getByRole('button',{name:'Groups',exact:true}).click();
+ await page.getByRole('button',{name:'Group info',exact:true}).click();
+ await page.getByRole('dialog',{name:'Memory club'}).getByRole('button',{name:'Invite by email'}).click();
+ const dialog=page.getByRole('dialog',{name:'Invite by email'});
+ await expect(dialog).toContainText('pleasejoin@papertrail.blog');
+ await dialog.getByLabel('Email to invite').fill('New.Reader@Example.test');
+ await dialog.getByRole('button',{name:'Send invite'}).click();
+ // Email sending isn't set up: the invite still works through its link.
+ const fallback=dialog.getByRole('status');
+ await expect(fallback).toContainText("Invite ready, but the email didn't go out.");
+ await expect(fallback).toContainText('Email sending is not set up yet.');
+ const mailto=await fallback.getByRole('link',{name:'Open in email app'}).getAttribute('href');
+ expect(mailto).toMatch(/^mailto:new\.reader%40example\.test\?subject=/);
+ expect(decodeURIComponent(mailto)).toContain('/?invite=tok-1');
+ expect(decodeURIComponent(mailto)).toContain('the group “Memory club”');
+ await page.screenshot({path:'test-results/invite-fallback.png'});
+ expect(calls.slice(0,2)).toEqual([['create_invite',{invite_email:'New.Reader@Example.test',invite_kind:'group',invite_target:'g1'}],['send-invite',{invite_id:'inv-1'}]]);
+});
+test('invite by email from the Friends page sends the email',async({page})=>{
+ const calls=[];
+ await mock(page,[],calls);
+ await page.goto('/');
+ await page.getByRole('button',{name:/^Friends/}).click();
+ await page.getByRole('button',{name:'Invite by email'}).click();
+ const dialog=page.getByRole('dialog',{name:'Invite by email'});
+ await dialog.getByLabel('Email to invite').fill('pal@example.test');
+ await dialog.getByRole('button',{name:'Send invite'}).click();
+ await expect(dialog.getByRole('status')).toHaveText('Invite emailed to pal@example.test.');
+ expect(calls[0]).toEqual(['create_invite',{invite_email:'pal@example.test',invite_kind:'friend',invite_target:null}]);
+});
+test('opening an invite link while signed in joins and opens the group',async({page})=>{
+ const calls=[];
+ await mock(page,[],calls);
+ await page.goto('/?invite=tok-9');
+ await expect(page.getByRole('status').filter({hasText:'joined'})).toContainText("You joined the group “Ada's circle” and are now friends with Ada Lovelace.");
+ expect(calls.find(c=>c[0]==='accept_invite')).toEqual(['accept_invite',{invite_token:'tok-9'}]);
+ await expect(page.getByRole('heading',{name:"Ada's circle"})).toBeVisible();
+ expect(new URL(page.url()).search).toBe('');
+});
+test('opening an invite link signed out keeps it and asks to sign in',async({page})=>{
+ await page.route(base+'/**',route=>route.request().url().includes('/auth/v1/settings')?route.fulfill({json:{external:{google:true}}}):route.fulfill({json:{}}));
+ await page.goto('/?invite=tok-7');
+ await expect(page.getByRole('dialog',{name:'Log in'})).toContainText("You've been invited to papertrail.");
+ expect(new URL(page.url()).search).toBe('');
+ expect(await page.evaluate(()=>sessionStorage.getItem('papertrail-invite'))).toBe('tok-7');
 });

@@ -55,6 +55,19 @@ The application stores one JSON library document per account. Concurrent edits f
 
 Suggested project verification: sign in with two different Google accounts; save a paper and upload a PDF as user A; ensure user B cannot query A's library, read A's file path, create a signed URL for it, or upload into A's folder. Logged-out visitors must not read either library.
 
+## Email invites
+
+Friends, group admins, and project owners can **Invite by email**. An invite works once, for 7 days, only for the invited address, and accepting it also makes the two people friends (rules in `supabase/groups.sql`; at most 20 invites per person per day). Without the steps below, invites still work: the app offers **Copy invite link** and **Open in email app** instead of sending the email itself.
+
+To send the email automatically from `pleasejoin@papertrail.blog`:
+
+1. Create a [Resend](https://resend.com) account, add the domain `papertrail.blog`, and copy the DNS records Resend shows into your DNS provider (Hostinger). Wait until Resend marks the domain verified. Create an API key.
+2. In Supabase → **Edge Functions**, deploy `supabase/functions/send-invite` (it imports `supabase/functions/_shared/invite-email.js`). With the Supabase CLI, linked to the project, that is the `functions deploy` command; check `supabase functions deploy --help` for the current flags.
+3. In Supabase → **Edge Functions → Secrets**, set `RESEND_API_KEY` to the Resend key and `SITE_URL` to `https://papertrail.blog`. Optionally set `INVITE_FROM` (default `papertrail <pleasejoin@papertrail.blog>`).
+4. Make sure `https://papertrail.blog/` is in Supabase → Authentication → URL Configuration → Redirect URLs, so invitees return to the site after signing in.
+
+The function builds invite links only from `SITE_URL`, re-checks that the caller owns a live invite, escapes all names in the email, and refuses to resend the same invite within 10 minutes.
+
 ## Publish on GitHub Pages
 
 The included [.github/workflows/deploy.yml](.github/workflows/deploy.yml) builds, runs unit tests, and deploys on pushes to `main` or manual dispatch.
