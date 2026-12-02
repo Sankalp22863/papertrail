@@ -1,0 +1,19 @@
+# Changelog
+
+## 2.0.0 — 2026-12-02
+
+papertrail becomes a shared research workspace: friends, reading groups, and projects on top of the private library.
+
+- **Friends:** a unique user ID for every account; friend requests by user ID or email, with a badge, bell, and pop-up for new requests; email invites from pleasejoin@papertrail.blog.
+- **Groups:** admin and member roles; share papers with a checklist (annotated PDF, personal notes, star ratings); each paper is a tile with up to 10 people's versions and the group's average ratings; a Group info pop-up; optional meeting time with an analog clock, calendar export, and reminders.
+- **Projects:** templates, workflow stages and tasks, links (with Google Slides preview), dated snapshots, project tags on paper cards, meeting times, and sharing with friends — including each member's version of a paper (up to 10) and edits that never overwrite each other.
+- **Library:** reading-status dropdown, project tags, and partial-word search for picking papers (Add papers, Discover).
+- **Reading goals:** suggestions by abstract similarity (computed in the browser): the next paper within a goal is the unread one closest to what you've read there, "suggested to add" lists similar unread papers with a match % and shared terms, and the goal's paper picker sorts by similarity.
+- **Account:** Account dialog with user ID, sign-in methods, and a workspace summary; user ID and email in the sidebar.
+- **Hosting:** the site moved to https://papertrail.blog.
+
+Database: run `supabase/schema.sql`, `supabase/ratings.sql`, and `supabase/groups.sql` (all safe to re-run). Email invites use the `send-invite` Edge Function with Resend.
+
+## 1.0.0
+
+Private reading library: papers, notes, annotated PDFs, topic ratings, reading goals, Discover, and Google sign-in.

@@ -67,3 +67,35 @@ test('clicking a summary field opens a large editor; Esc closes only the editor'
  await page.getByRole('dialog').getByRole('button',{name:'Add paper',exact:true}).click();
  await expect(page.locator('.points li')).toHaveText(['First step','Second step','Big result']);
 });
+test('reading goals suggest papers by abstract similarity and pick the next one',async({page})=>{
+ const errors=[];page.on('pageerror',e=>errors.push(e.message));
+ await page.goto('/');
+ await page.getByRole('button',{name:'Reading goals',exact:true}).click();
+ // The example goal: Ambit is already being read, so it comes next, with the reason.
+ const example=page.locator('.goal-board').filter({hasText:'Connect ML systems & architecture'});
+ await expect(example.locator('.goal-next')).toContainText('Ambit');
+ await expect(example.locator('.goal-next-why')).toContainText('Already in progress');
+ // A new goal around FlashAttention.
+ await page.getByRole('button',{name:'Set a goal'}).click();
+ const form=page.getByRole('dialog',{name:'New reading goal'});
+ await form.getByLabel('Goal name').fill('Memory-efficient attention');
+ await form.getByRole('checkbox',{name:/FlashAttention/}).check();
+ // The picker now ranks the other unread papers by similarity and shows the match.
+ await expect(form.locator('.picker-row').nth(1).locator('.match-tag')).toContainText('match');
+ await form.getByLabel('Filter papers').fill('in mem');
+ await expect(form.locator('.picker-row').filter({hasText:'Ambit'})).toBeVisible();
+ await form.getByLabel('Filter papers').fill('');
+ await form.getByRole('button',{name:/Create goal|Save goal/}).click();
+ const board=page.locator('.goal-board').filter({hasText:'Memory-efficient attention'});
+ await expect(board.locator('.goal-next')).toContainText('FlashAttention');
+ await expect(board.locator('.goal-next-why')).toHaveText('Next on this checklist'); // nothing to compare with yet
+ // Suggestions to add, with a match % and the shared words.
+ const ideas=board.locator('.goal-suggest li');
+ await expect(ideas.first()).toContainText('% match');
+ await page.screenshot({path:'test-results/goal-suggest.png'});
+ const first=(await ideas.first().locator('strong').textContent()).trim();
+ await ideas.first().getByRole('button',{name:/^Add .* to Memory-efficient attention$/}).click();
+ await expect(board.locator('.goal-tiles')).toContainText(first);
+ await expect(board.locator('.goal-suggest li').filter({hasText:first})).toHaveCount(0);
+ expect(errors).toEqual([]);
+});

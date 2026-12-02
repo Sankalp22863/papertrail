@@ -861,8 +861,8 @@ input[type=file]::file-selector-button { font: inherit; background: var(--panel-
 .analog-clock .clock-face { fill: var(--panel-2); stroke: var(--border-strong); stroke-width: 3 }
 .analog-clock .clock-tick { stroke: var(--faint) }
 .analog-clock .clock-hour { stroke: var(--fg-bright) }
-.analog-clock .clock-minute { stroke: var(--accent) }
-.analog-clock .clock-pin { fill: var(--accent) }
+.analog-clock .clock-minute { stroke: var(--fg-bright) }
+.analog-clock .clock-pin { fill: var(--fg-bright) }
 .meeting-summary { display: flex; align-items: center; gap: 14px; padding: 10px 12px; border: 1px solid var(--border); background: var(--panel-2) }
 .meeting-summary.soon { border-color: var(--amber); box-shadow: inset 3px 0 0 var(--amber) }
 .meeting-summary.compact { padding: 6px 8px; gap: 10px }
@@ -911,3 +911,31 @@ input[type=file]::file-selector-button { font: inherit; background: var(--panel-
 .row-menu .icon-button { padding: 6px }
 .row-menu-list { left: auto; right: 0; min-width: 190px }
 .row-menu-list button.danger { color: var(--red) }
+/* Searchable paper picker (Discover "Start from") */
+.discovery-start { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 6px }
+.field-label { font-size: 12px; color: var(--dim) }
+.paper-search-select { position: relative }
+.paper-search-select .search input { color: var(--fg) }
+.paper-search-list { left: 0; right: 0; max-width: none; max-height: 340px; top: calc(100% + 4px) }
+.paper-search-list li { display: flex; flex-direction: column; gap: 2px; padding: 8px 10px; cursor: pointer; border-left: 2px solid transparent }
+.paper-search-list li strong { font-size: 12px; color: var(--fg); font-weight: 600 }
+.paper-search-list li small { font-size: 11px; color: var(--faint) }
+.paper-search-list li.active { background: var(--hover) }
+.paper-search-list li.chosen { border-left-color: var(--accent) }
+.paper-search-list li.chosen strong { color: var(--accent) }
+.paper-search-list .no-match { cursor: default; padding: 10px }
+.brand-version { margin-left: 8px; font-size: 10px; font-weight: 600; color: var(--accent); border: 1px solid #7ee78755; border-radius: 999px; padding: 1px 6px; align-self: center }
+/* Similarity suggestions in reading goals */
+.goal-next-why { margin: 6px 0 0; font-size: 11px; color: var(--dim); line-height: 1.5 }
+.goal-next-why b { color: var(--accent) }
+.goal-suggest { margin: 12px 0 4px }
+.goal-suggest ul { list-style: none; margin: 6px 0 0; padding: 0; display: flex; flex-direction: column; gap: 6px }
+.goal-suggest li { display: flex; align-items: center; gap: 8px; padding: 8px 10px; border: 1px dashed var(--border-strong) }
+.goal-suggest-title { flex: 1; min-width: 0; flex-direction: column; align-items: flex-start; gap: 2px; padding: 0; border: 0; background: transparent; text-align: left }
+.goal-suggest-title:hover { background: transparent }
+.goal-suggest-title strong { font-size: 12px; color: var(--fg) }
+.goal-suggest-title:hover strong { color: var(--accent) }
+.goal-suggest-title small { font-size: 11px; color: var(--faint) }
+.goal-suggest-title b { color: var(--accent) }
+.goal-suggest li > button:last-child { font-size: 11px; padding: 5px 10px; gap: 4px; flex: none }
+.match-tag { margin-left: auto; flex: none; font-size: 10px; color: var(--accent); border: 1px solid #7ee78755; border-radius: 999px; padding: 1px 7px; align-self: center }

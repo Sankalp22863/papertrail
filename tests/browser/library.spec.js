@@ -59,3 +59,27 @@ test('mobile navigation, empty filters, and local account messaging',async({page
 test('discovery can add results and handle service errors',async({page})=>{
  await page.route('https://api.crossref.org/**',route=>route.fulfill({json:{message:{items:[{DOI:'10.1234/example',title:['Compiler-aware memory planning'],author:[{given:'A',family:'Researcher'}],published:{'date-parts':[[2024]]},'container-title':['Test venue'],URL:'https://doi.org/10.1234/example'}]}}}));await page.goto('/');await page.getByRole('button',{name:'Discover',exact:true}).click();await page.getByRole('button',{name:'Find published papers'}).click();await expect(page.getByRole('heading',{name:'Compiler-aware memory planning'})).toBeVisible();await page.getByRole('button',{name:'Add to reading list'}).click();await expect(page.getByLabel('Paper title')).toHaveValue('Compiler-aware memory planning');await page.getByRole('button',{name:'Cancel',exact:true}).click();await page.route('https://api.crossref.org/**',route=>route.fulfill({status:503,body:'Unavailable'}));await page.getByRole('button',{name:'Find published papers'}).click();await expect(page.getByRole('alert')).toContainText('Paper search is unavailable');
 });
+test('Discover: pick the starting paper by partial search',async({page})=>{
+ await page.goto('/');
+ await page.getByRole('button',{name:'Discover',exact:true}).click();
+ const box=page.getByRole('combobox',{name:'Start from'});
+ await expect(box).toHaveValue('Attention Is All You Need');
+ await box.click();
+ await box.fill('low rank');
+ const list=page.getByRole('listbox',{name:'Start from results'});
+ await expect(list.getByRole('option')).toHaveCount(1);
+ await expect(list.getByRole('option')).toContainText('LoRA');
+ await page.screenshot({path:'test-results/discover-search.png'});
+ await box.press('Enter');
+ await expect(box).toHaveValue('LoRA: Low-Rank Adaptation of Large Language Models');
+ await expect(page.getByRole('listbox')).toHaveCount(0);
+ // Arrow keys move through matches; the empty choice means "your research interests".
+ await box.click();
+ await box.fill('mem acc');
+ await expect(page.getByRole('option')).toHaveCount(1);
+ await box.press('Escape');
+ await expect(box).toHaveValue('LoRA: Low-Rank Adaptation of Large Language Models');
+ await box.click();
+ await page.getByRole('option',{name:'Your research interests'}).click();
+ await expect(box).toHaveValue('Your research interests');
+});
