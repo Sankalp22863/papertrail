@@ -25,13 +25,22 @@ export async function loadSocial() {
   return {profiles: list(profiles), friendships: list(friendships), groups: list(groups), members: list(members)};
 }
 /** Sends a friend request to a user ID (ada_4821 or @ada_4821) or an email address. */
+/** Friend requests waiting for me, newest first, with who sent them. */
+export async function pendingRequests(me) {
+  const rows = list(check(await cloud.from('friendships').select('requester,created_at').eq('addressee', me).eq('status', 'pending')));
+  if (!rows.length) return [];
+  const profiles = list(check(await cloud.from('profiles').select('id,email,display_name,avatar_url,handle').in('id', rows.map(r => r.requester))));
+  return rows.map(r => ({key: `${r.requester}:${r.created_at}`, id: r.requester, at: r.created_at, profile: profiles.find(p => p.id === r.requester) || {id: r.requester}}))
+    .sort((a, b) => String(b.at).localeCompare(String(a.at)));
+}
 export async function requestFriend(target) { return check(await cloud.rpc('request_friend', {target})); }
 /** Changes my user ID; returns the saved ID. */
 export async function setHandle(wanted) { return check(await cloud.rpc('set_handle', {wanted})); }
 export async function respondFriend(other, accept) { check(await cloud.rpc('respond_friend', {other, accept})); }
-export async function removeFriend(me, other) {
-  check(await cloud.from('friendships').delete().or(`and(requester.eq.${me},addressee.eq.${other}),and(requester.eq.${other},addressee.eq.${me})`));
-}
+/** Unfriend someone. Refused while you share a group (the database names the group). */
+export async function removeFriend(me, other) { check(await cloud.rpc('remove_friend', {other})); }
+/** Take back a friend request I sent that is still waiting. */
+export async function cancelRequest(me, other) { check(await cloud.rpc('remove_friend', {other})); }
 export async function createGroup(name) { return check(await cloud.rpc('create_reading_group', {group_name: name})); }
 export async function deleteGroup(id) { check(await cloud.from('reading_groups').delete().eq('id', id)); }
 export async function addMember(groupId, userId) { check(await cloud.rpc('add_group_member', {target: groupId, friend: userId})); }
@@ -65,3 +74,27 @@ export async function syncShares(papers, user) {
   for (const {row, paper} of update) await sharePaper(row.group_id, paper);
   return remove.length + update.length;
 }
+
+// Shared projects (see supabase/groups.sql). A project's document is stored whole; saves carry the
+// version they were based on, and a clash returns null so the caller can reload and re-apply.
+const asProject = (row, members) => ({...row.data, id: row.id, shared: {ownerId: row.owner_id, version: row.version, updatedAt: row.updated_at, updatedBy: row.updated_by,
+  members: members.filter(m => m.project_id === row.id).map(m => m.user_id)}});
+export async function loadSharedProjects() {
+  const [rows, members] = await Promise.all([
+    cloud.from('shared_projects').select('id,owner_id,data,version,updated_at,updated_by').order('updated_at', {ascending: false}),
+    cloud.from('project_members').select('project_id,user_id,added_at').order('added_at'),
+  ].map(p => p.then(check)));
+  return list(rows).map(r => asProject(r, list(members)));
+}
+export async function loadSharedProject(id) {
+  const [rows, members] = await Promise.all([
+    cloud.from('shared_projects').select('id,owner_id,data,version,updated_at,updated_by').eq('id', id),
+    cloud.from('project_members').select('project_id,user_id,added_at').eq('project_id', id),
+  ].map(p => p.then(check)));
+  return list(rows)[0] ? asProject(list(rows)[0], list(members)) : null;
+}
+export async function createSharedProject(data) { return check(await cloud.rpc('create_shared_project', {project: data})); }
+export async function saveSharedProject(id, data, expected) { return check(await cloud.rpc('save_shared_project', {target: id, project: data, expected})); }
+export async function deleteSharedProject(id) { check(await cloud.from('shared_projects').delete().eq('id', id)); }
+export async function addProjectMember(id, friend) { check(await cloud.rpc('add_project_member', {target: id, friend})); }
+export async function removeProjectMember(id, userId) { check(await cloud.from('project_members').delete().eq('project_id', id).eq('user_id', userId)); }

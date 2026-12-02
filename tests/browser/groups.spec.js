@@ -5,12 +5,13 @@ test.skip(!process.env.AUTH_REGRESSION,'Requires the isolated auth-test build');
 const base='https://papertrail-auth-test.supabase.co';
 const key='sb-papertrail-auth-test-auth-token';
 const me='11111111-1111-4111-8111-111111111111',ada='22222222-2222-4222-8222-222222222222',bob='33333333-3333-4333-8333-333333333333';
+const cara='55555555-5555-4555-8555-555555555555';
 const others=Array.from({length:8},(_,i)=>`4444444${i}-4444-4444-8444-444444444444`);
 const user={id:me,email:'reader@example.test',aud:'authenticated',role:'authenticated',app_metadata:{provider:'google'},user_metadata:{},created_at:'2026-01-01T00:00:00Z'};
 const session={user,access_token:'test-access-token',refresh_token:'test-refresh-token',token_type:'bearer',expires_in:3600,expires_at:Math.floor(Date.now()/1000)+3600};
 const second={id:'lib-2',title:'Tensor Compilers for Sparse Workloads',url:'https://arxiv.org/abs/2301.00001',authors:'Reader One',year:'2024',venue:'PLDI',status:'To read',groups:['Compilers'],takeaway:'',notes:'',ratings:{},abstract:'',methods:'',findings:'',limitations:'',nextSteps:'',addedAt:'2026-02-01'};
 const mine={id:'lib-1',title:'Efficient Memory Systems for Training',url:'https://doi.org/10.1145/3000001',authors:'Reader One',year:'2025',venue:'ISCA',status:'Read',groups:['Memory'],takeaway:'My takeaway.',notes:'PRIVATE NOTE',ratings:{Memory:5},abstract:'',methods:'',findings:'',limitations:'',nextSteps:'',addedAt:'2026-01-01'};
-const profiles=[{id:me,email:'reader@example.test',display_name:'Reader One',avatar_url:'',handle:'reader_0001'},{id:ada,email:'ada@example.test',display_name:'Ada Lovelace',avatar_url:'',handle:'ada_lovelace'},{id:bob,email:'bob@example.test',display_name:'Bob Byte',avatar_url:'',handle:'bob_byte'},...others.map((id,i)=>({id,email:`u${i}@example.test`,display_name:`Reader ${i+2}`,avatar_url:''}))];
+const profiles=[{id:me,email:'reader@example.test',display_name:'Reader One',avatar_url:'',handle:'reader_0001'},{id:ada,email:'ada@example.test',display_name:'Ada Lovelace',avatar_url:'',handle:'ada_lovelace'},{id:bob,email:'bob@example.test',display_name:'Bob Byte',avatar_url:'',handle:'bob_byte'},{id:cara,email:'cara@example.test',display_name:'Cara Cache',avatar_url:'',handle:'cara_c'},...others.map((id,i)=>({id,email:`u${i}@example.test`,display_name:`Reader ${i+2}`,avatar_url:''}))];
 const snap=(p,extra={})=>({title:p.title,authors:p.authors||'',year:p.year||'',venue:p.venue||'',url:p.url||'',status:p.status||'To read',takeaway:'',methods:'',findings:'',limitations:'',nextSteps:'',abstract:'',topics:[],...extra});
 const shares=[
  {group_id:'g1',user_id:me,tile_id:'t1',paper_id:'lib-1',paper_keys:['doi:10.1145/3000001'],paper:snap(mine,{takeaway:'My takeaway.'}),shared_at:'2026-11-01T00:00:00Z'},
@@ -18,7 +19,7 @@ const shares=[
  ...others.map((id,i)=>({group_id:'g1',user_id:id,tile_id:'t1',paper_id:'o'+i,paper_keys:['doi:10.1145/3000001'],paper:snap(mine,{takeaway:`Reader ${i+2} notes.`}),shared_at:`2026-11-0${i+3>9?9:i+3}T00:00:00Z`})),
  {group_id:'g1',user_id:ada,tile_id:'t2',paper_id:'a-2',paper_keys:['arxiv:2205.14135'],paper:snap({title:'FlashAttention: Fast and Memory-Efficient Exact Attention',url:'https://arxiv.org/abs/2205.14135',year:'2022',venue:'NeurIPS'},{takeaway:'Tiling beats HBM traffic.',topics:['Memory systems']}),shared_at:'2026-11-20T00:00:00Z'},
 ];
-async function mock(page,shareCalls,rpcCalls=[]){
+async function mock(page,shareCalls,rpcCalls=[],{pending=[{requester:bob,addressee:me,status:'pending',created_at:'2026-11-30T00:00:00Z'}],seen=true}={}){
  await page.route(base+'/**',async route=>{
   const url=decodeURIComponent(route.request().url());
   if(url.includes('/auth/v1/user'))return route.fulfill({json:user});
@@ -27,7 +28,9 @@ async function mock(page,shareCalls,rpcCalls=[]){
   if(url.includes('/rest/v1/rpc/set_handle')){rpcCalls.push(['set_handle',route.request().postDataJSON()]);return route.fulfill({json:'reader_one'});}
   if(url.includes('/rest/v1/rpc/share_paper')){shareCalls.push(route.request().postDataJSON());return route.fulfill({json:'t1'});}
   if(url.includes('/rest/v1/profiles'))return route.fulfill({json:profiles});
-  if(url.includes('/rest/v1/friendships'))return route.fulfill({json:[{requester:me,addressee:ada,status:'accepted'},{requester:bob,addressee:me,status:'pending'},...others.map(id=>({requester:me,addressee:id,status:'accepted'}))]});
+  if(url.includes('/rest/v1/friendships')&&url.includes('status=eq.pending'))return route.fulfill({json:pending});
+  if(url.includes('/rest/v1/friendships'))return route.fulfill({json:[{requester:me,addressee:ada,status:'accepted'},{requester:cara,addressee:me,status:'accepted'},...pending,...others.map(id=>({requester:me,addressee:id,status:'accepted'}))]});
+  for(const fn of ['add_group_member','remove_friend'])if(url.includes('/rest/v1/rpc/'+fn)){rpcCalls.push([fn,route.request().postDataJSON()]);return route.fulfill({json:null});}
   if(url.includes('/rest/v1/rpc/set_member_role')){rpcCalls.push(['set_member_role',route.request().postDataJSON()]);return route.fulfill({json:null});}
   if(url.includes('/rest/v1/reading_groups'))return route.fulfill({json:[{id:'g1',name:'Memory club',owner_id:me,created_at:'2026-10-01T00:00:00Z'},{id:'g2',name:"Ada's circle",owner_id:ada,created_at:'2026-10-02T00:00:00Z'}]});
   if(url.includes('/rest/v1/reading_group_members'))return route.fulfill({json:[
@@ -42,6 +45,8 @@ async function mock(page,shareCalls,rpcCalls=[]){
   return route.fulfill({json:{}});
  });
  await page.addInitScript(({key,session})=>localStorage.setItem(key,JSON.stringify(session)),{key,session});
+ // Most tests treat the waiting request as already seen, so its pop-up doesn't cover the page.
+ if(seen)await page.addInitScript(({me,keys})=>{if(!localStorage.getItem('papertrail-seen-requests-'+me))localStorage.setItem('papertrail-seen-requests-'+me,JSON.stringify(keys));},{me,keys:pending.map(r=>`${r.requester}:${r.created_at}`)});
 }
 test('group tiles show each sharer as a circle; picking one shows their version',async({page})=>{
  const errors=[];page.on('pageerror',e=>errors.push(e.message));
@@ -119,7 +124,7 @@ test('your user ID is shown and friends can be added by user ID',async({page})=>
  const calls=[];
  await mock(page,[],calls);
  await page.goto('/');
- await page.getByRole('button',{name:'Friends',exact:true}).click();
+ await page.getByRole('button',{name:/^Friends/}).click();
  await expect(page.getByLabel('Your user ID')).toHaveText('@reader_0001');
  await expect(page.getByRole('button',{name:'Accept Bob Byte'})).toBeVisible();
  await expect(page.getByText('@ada_lovelace')).toBeVisible();
@@ -184,4 +189,67 @@ test('admins manage people and versions; members cannot',async({page})=>{
  await expect(page.getByRole('button',{name:'Leave group'})).toBeVisible();
  await expect(page.getByRole('button',{name:'Delete group'})).toHaveCount(0);
  await page.screenshot({path:'test-results/roles-member.png'});
+});
+test('new friend requests show a badge, a bell, and a pop-up once',async({page})=>{
+ const pending=[{requester:bob,addressee:me,status:'pending',created_at:'2026-11-30T00:00:00Z'}];
+ await mock(page,[],[],{pending,seen:false});
+ await page.goto('/');
+ const toast=page.getByRole('status',{name:'New friend request'});
+ await expect(toast).toContainText('Bob Byte (@bob_byte) wants to be friends.');
+ await expect(page.getByLabel('1 pending friend request').first()).toBeVisible();
+ await expect(page.getByRole('button',{name:/^Friends/})).toContainText('1');
+ await page.waitForTimeout(400);await page.screenshot({path:'test-results/request-toast.png'});
+ await toast.getByRole('button',{name:'View'}).click();
+ await expect(toast).toHaveCount(0);
+ await expect(page.getByRole('button',{name:'Accept Bob Byte'})).toBeVisible();
+ // Already seen: no pop-up after a reload, but the badge stays until answered.
+ await page.reload();
+ await expect(page.getByRole('button',{name:/^Friends/})).toContainText('1');
+ await page.waitForTimeout(500);
+ await expect(toast).toHaveCount(0);
+ // Another request arrives; returning to the tab checks right away.
+ pending.push({requester:ada,addressee:me,status:'pending',created_at:'2026-12-01T00:00:00Z'});
+ await page.evaluate(()=>window.dispatchEvent(new Event('focus')));
+ await expect(toast).toContainText('Ada Lovelace (@ada_lovelace) wants to be friends.');
+ await expect(page.getByRole('button',{name:/^Friends/})).toContainText('2');
+});
+test('the account dialog shows who is signed in and a summary',async({page})=>{
+ await mock(page,[]);
+ await page.goto('/');
+ await page.getByRole('button',{name:/reader/}).last().click();
+ const dialog=page.getByRole('dialog',{name:'Account'});
+ await expect(dialog).toContainText('Reader One');
+ await expect(dialog).toContainText('reader@example.test');
+ await expect(dialog).toContainText('@reader_0001');
+ await expect(dialog).toContainText('Google');
+ await expect(dialog.getByRole('list',{name:'Your workspace'})).toContainText('2papers');
+ await expect(dialog.getByRole('list',{name:'Your workspace'})).toContainText('10friends');
+ await page.screenshot({path:'test-results/account.png'});
+ await dialog.getByRole('button',{name:'Friends & user ID'}).click();
+ await expect(page.getByLabel('Your user ID')).toHaveText('@reader_0001');
+});
+test('add people from a searchable pop-up; friends in a shared group cannot be removed',async({page})=>{
+ const calls=[];
+ await mock(page,[],calls);
+ await page.goto('/');
+ await page.getByRole('button',{name:'Groups',exact:true}).click();
+ await page.getByRole('button',{name:'Add people'}).click();
+ const picker=page.getByRole('dialog',{name:'Add people to Memory club'});
+ await expect(picker.getByRole('listitem').filter({hasText:'Ada Lovelace'})).toContainText('In this group');
+ await picker.getByLabel('Search friends').fill('@cara');
+ await expect(picker.getByRole('listitem')).toHaveCount(1);
+ await page.screenshot({path:'test-results/friend-picker.png'});
+ await picker.getByRole('button',{name:'Add Cara Cache'}).click();
+ await expect(picker.getByRole('listitem').filter({hasText:'Cara Cache'})).toContainText('Added');
+ expect(calls).toEqual([['add_group_member',{target:'g1',friend:cara}]]);
+ await picker.getByRole('button',{name:'Done'}).click();
+ // Unfriending: blocked while sharing a group, allowed otherwise.
+ await page.getByRole('button',{name:/^Friends/}).click();
+ await page.getByRole('button',{name:'Remove friend Ada Lovelace'}).click();
+ const blocked=page.getByRole('dialog',{name:'Can’t remove this friend'});
+ await expect(blocked).toContainText('You and Ada Lovelace are both in the group “Memory club”');
+ await blocked.getByRole('button',{name:'OK'}).click();
+ await page.getByRole('button',{name:'Remove friend Cara Cache'}).click();
+ await page.getByRole('dialog',{name:'Remove friend?'}).getByRole('button',{name:'Remove friend'}).click();
+ await expect.poll(()=>calls.at(-1)).toEqual(['remove_friend',{other:cara}]);
 });

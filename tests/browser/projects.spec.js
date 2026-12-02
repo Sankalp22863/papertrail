@@ -1,0 +1,101 @@
+import {test,expect} from '@playwright/test';
+// Local mode: projects live in the browser's library, no account needed.
+test('a project runs from a template through its workflow, links, papers, and snapshots',async({page})=>{
+ const errors=[];page.on('pageerror',e=>errors.push(e.message));
+ await page.goto('/');
+ await page.getByRole('button',{name:'Projects',exact:true}).click();
+ await expect(page.getByRole('heading',{name:'No projects yet'})).toBeVisible();
+ await page.getByRole('button',{name:'New project'}).first().click();
+ const create=page.getByRole('dialog',{name:'New project'});
+ await create.getByLabel('Project name').fill('CIM attention study');
+ await create.getByText('Course project',{exact:true}).click();
+ await page.screenshot({path:'test-results/project-new.png'});
+ await create.getByRole('button',{name:'Create project'}).click();
+ await expect(page.getByRole('heading',{name:'CIM attention study'})).toBeVisible();
+
+ // Workflow from the template, starting at stage 1.
+ const stages=page.getByRole('list',{name:'Workflow stages'});
+ await expect(stages.getByRole('listitem')).toHaveCount(5);
+ await expect(stages.locator('[aria-current=step]')).toContainText('Proposal');
+ await page.getByRole('checkbox',{name:'Pick the topic'}).check();
+ await expect(page.getByText('1/11',{exact:true})).toBeVisible();
+ await stages.getByRole('button',{name:/Implementation/}).click();
+ await page.getByRole('button',{name:'Make this the current stage'}).click();
+ await expect(stages.locator('[aria-current=step]')).toContainText('Implementation');
+ await page.getByLabel('New task for Implementation').fill('Profile the attention kernel');
+ await page.getByRole('button',{name:'Add',exact:true}).click();
+ await expect(page.getByRole('checkbox',{name:'Profile the attention kernel'})).toBeVisible();
+
+ // A Google Slides deck: recognized, linked, and previewed from its deck id.
+ await page.getByLabel('Link URL').fill('https://docs.google.com/presentation/d/1AbCdEfGhIjKlMnOp/edit#slide=id.p');
+ await page.getByLabel('Link label').fill('Group meeting deck');
+ await page.getByRole('button',{name:'Add link'}).click();
+ const deck=page.getByRole('link',{name:/Group meeting deck/});
+ await expect(deck).toContainText('Google Slides');
+ await expect(deck).toHaveAttribute('target','_blank');
+ await page.getByRole('button',{name:'Preview'}).click();
+ await expect(page.locator('.slides-embed iframe')).toHaveAttribute('src','https://docs.google.com/presentation/d/1AbCdEfGhIjKlMnOp/embed');
+ await page.getByLabel('Link URL').fill('javascript:alert(1)');
+ await page.getByRole('button',{name:'Add link'}).click();
+ await expect(page.getByText('Use a full http or https link.')).toBeVisible();
+
+ // Papers from the library.
+ await page.getByRole('button',{name:'Choose papers'}).click();
+ const pick=page.getByRole('dialog',{name:'Papers in this project'});
+ await pick.getByRole('checkbox',{name:/Attention Is All You Need/}).check();
+ await pick.getByRole('checkbox',{name:/FlashAttention/}).check();
+ // Titles must be readable, not pushed out by a full-width checkbox.
+ await expect(pick.getByText('Attention Is All You Need',{exact:true})).toBeInViewport();
+ expect(await pick.locator('.paper-checklist').evaluate(el=>el.scrollWidth<=el.clientWidth)).toBe(true);
+ await page.screenshot({path:'test-results/project-papers.png'});
+ await pick.getByRole('button',{name:'Save (2)'}).click();
+ await expect(page.getByRole('button',{name:/Attention Is All You Need/})).toBeVisible();
+
+ // A snapshot records today's state plus notes and links.
+ await page.getByRole('button',{name:'Take snapshot'}).click();
+ const snap=page.getByRole('dialog',{name:'Take a snapshot'});
+ await snap.getByLabel('Snapshot title').fill('Week 1 check-in');
+ await snap.getByLabel('Summary').fill('Prototype runs end to end.');
+ await snap.getByLabel('Next steps').fill('Measure energy. Compare with the GPU baseline.');
+ await snap.getByLabel('Link 1 URL').fill('https://docs.google.com/presentation/d/1WeekOneDeckXYZ/edit');
+ await snap.getByLabel('Link 1 label').fill('Week 1 slides');
+ await snap.getByRole('button',{name:'Add a link'}).click();
+ await snap.getByLabel('Link 2 URL').fill('https://github.com/example/cim-attention');
+ await snap.getByRole('button',{name:'Save snapshot'}).click();
+ const card=page.getByRole('listitem',{name:'Snapshot Week 1 check-in'});
+ await expect(card).toContainText('stage 3/5 · Implementation');
+ await expect(card).toContainText('1/12 tasks');
+ await expect(card).toContainText('1/2 papers read');
+ await expect(card).toContainText('Measure energy.');
+ await expect(card.getByRole('link',{name:/Week 1 slides/})).toBeVisible();
+ await expect(card.getByRole('link',{name:/GitHub/})).toBeVisible();
+ await page.screenshot({path:'test-results/project.png',fullPage:true});
+
+ // Later work does not rewrite the snapshot, and everything survives a reload.
+ await stages.getByRole('button',{name:/Proposal/}).click();
+ await page.getByRole('checkbox',{name:'Write the proposal'}).check();
+ await expect(card).toContainText('1/12 tasks');
+ await page.reload();
+ await page.getByRole('button',{name:'Projects',exact:true}).click();
+ await expect(page.getByRole('heading',{name:'CIM attention study'})).toBeVisible();
+ await expect(page.getByRole('listitem',{name:'Snapshot Week 1 check-in'})).toContainText('1/12 tasks');
+ await expect(page.getByText('2/12',{exact:true})).toBeVisible();
+
+ // Removing the example papers keeps the project (its example links just drop out).
+ await page.getByRole('button',{name:'Settings & imports'}).click();
+ await page.getByRole('button',{name:'Remove examples'}).click();
+ await page.getByRole('button',{name:'Projects',exact:true}).click();
+ await expect(page.getByRole('heading',{name:'CIM attention study'})).toBeVisible();
+ await expect(page.getByText('papers [0]')).toBeVisible();
+
+ // Edit the workflow, then delete the project.
+ await page.getByRole('button',{name:'Edit',exact:true}).click();
+ const edit=page.getByRole('dialog',{name:'Edit project'});
+ await edit.getByLabel('Stage 5 name').fill('Final talk');
+ await edit.getByRole('button',{name:'Save project'}).click();
+ await expect(stages).toContainText('Final talk');
+ await page.getByRole('button',{name:'Delete project'}).click();
+ await page.getByRole('dialog',{name:'Delete this project?'}).getByRole('button',{name:'Delete project'}).click();
+ await expect(page.getByRole('heading',{name:'No projects yet'})).toBeVisible();
+ expect(errors).toEqual([]);
+});

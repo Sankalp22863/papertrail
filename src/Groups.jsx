@@ -2,7 +2,7 @@ import React, {useCallback, useEffect, useRef, useState} from 'react';
 import {Users, UserPlus, Check, X, Plus, Trash2, LogOut, Share2, ArrowUpRight, RefreshCw, BookOpen, Crown, Search, FilePlus, ShieldCheck, ShieldPlus, ShieldMinus} from 'lucide-react';
 import {Modal, Points} from './ui';
 import {safeUrl, shortAuthors} from './research';
-import {loadSocial, setMemberRole, setHandle, syncProfile, requestFriend, respondFriend, removeFriend, createGroup, deleteGroup, addMember, removeMember, loadShares, sharesOf, sharePaper, unshare, GROUPS_SETUP} from './social';
+import {loadSocial, setMemberRole, setHandle, syncProfile, requestFriend, respondFriend, removeFriend, cancelRequest, createGroup, deleteGroup, addMember, removeMember, loadShares, sharesOf, sharePaper, unshare, GROUPS_SETUP} from './social';
 import {MAX_SHARERS, memberActions, roleLabel, buildTiles, inLibrary, friendLists, handleProblem, cleanHandle, displayName, initials, avatarColor, avatarUrl, shareKeys} from './social-core';
 
 /** A round photo (or initials) for one reader. */
@@ -42,6 +42,7 @@ function Feedback({c}){
 }
 function ConfirmDialog({c}){
  if(!c.confirm)return null;
+ if(c.confirm.blocked)return <Modal title={c.confirm.title} onClose={()=>c.setConfirm(null)}><div className="modal-body"><div className="alert error" role="alert">{c.confirm.body}</div><div className="modal-actions"><button className="primary" onClick={()=>c.setConfirm(null)}>OK</button></div></div></Modal>;
  return <Modal title={c.confirm.title} onClose={()=>c.setConfirm(null)}><div className="modal-body"><p>{c.confirm.body}</p><div className="modal-actions"><button onClick={()=>c.setConfirm(null)}>Cancel</button><button className="danger" disabled={c.busy} onClick={()=>{const x=c.confirm;c.setConfirm(null);c.act(()=>x.run());}}>{c.confirm.label}</button></div></div></Modal>;
 }
 function PersonRow({c,id,detail,children}){
@@ -49,8 +50,11 @@ function PersonRow({c,id,detail,children}){
  return <li><Avatar profile={p}/><span><strong>{displayName(p)}</strong><small>{detail??c.tag(id)}</small></span>{children}</li>;
 }
 
-export function FriendsPage({user,onLogin}){
+export function FriendsPage({user,onLogin,requestsVersion=0,onIncoming}){
  const c=useCircle(user);
+ // A new request noticed elsewhere in the app reloads this page; the badge follows what is shown here.
+ useEffect(()=>{if(requestsVersion)c.refresh();},[requestsVersion]);
+ useEffect(()=>{if(!c.gate)onIncoming?.(c.incoming.length);},[c.incoming.length,c.gate]);
  const [target,setTarget]=useState(''),[editingId,setEditingId]=useState(null),[copied,setCopied]=useState(false);
  const {social,me,busy,act,refresh,friends,incoming,outgoing}=c;
  const myId=social.profiles.find(p=>p.id===me)?.handle;
@@ -59,6 +63,8 @@ export function FriendsPage({user,onLogin}){
  useEffect(()=>{if(user&&!social.loading&&!social.error&&!myId&&!askedProfile.current){askedProfile.current=true;syncProfile().then(refresh).catch(()=>{});}},[user,social.loading,social.error,myId,refresh]);
  if(c.gate)return <Gate gate={c.gate} onLogin={onLogin}/>;
  const name=id=>displayName(c.profile(id));
+ // Friends who share a group with me can't be removed until one of us leaves it (also enforced in the database).
+ const sharedGroup=id=>social.groups.find(g=>social.members.some(m=>m.group_id===g.id&&m.user_id===id)&&social.members.some(m=>m.group_id===g.id&&m.user_id===me));
  return <div className="friends-layout">
   <aside className="goal-panel friends-side">
    <div className="panel-title"><span><UserPlus size={15}/>add a friend</span><button className="icon-button" aria-label="Refresh friends" onClick={()=>act(async()=>{})}><RefreshCw size={15}/></button></div>
@@ -81,9 +87,9 @@ export function FriendsPage({user,onLogin}){
    <Feedback c={c}/>
    {incoming.length>0&&<div className="goal-panel"><div className="panel-title"><span><UserPlus size={15}/>requests for you [{incoming.length}]</span></div><ul className="people">{incoming.map(id=><PersonRow key={id} c={c} id={id}><button className="primary" disabled={busy} aria-label={`Accept ${name(id)}`} onClick={()=>act(async()=>{await respondFriend(id,true);return `You and ${name(id)} are now friends.`;})}><Check size={14}/>Accept</button><button disabled={busy} aria-label={`Decline ${name(id)}`} onClick={()=>act(()=>respondFriend(id,false))}>Decline</button></PersonRow>)}</ul></div>}
    <div className="goal-panel"><div className="panel-title"><span><Users size={15}/>friends [{friends.length}]</span></div>
-    {friends.length?<ul className="people">{friends.map(id=><PersonRow key={id} c={c} id={id}><button className="icon-button" aria-label={`Remove friend ${name(id)}`} disabled={busy} onClick={()=>c.setConfirm({title:'Remove friend?',body:`Remove ${name(id)} from your friends? They stay in groups they already joined.`,label:'Remove friend',run:()=>removeFriend(me,id)})}><X size={16}/></button></PersonRow>)}</ul>:<p className="muted">No friends yet. Add someone by user ID or email.</p>}
+    {friends.length?<ul className="people">{friends.map(id=><PersonRow key={id} c={c} id={id}><button className="icon-button" aria-label={`Remove friend ${name(id)}`} disabled={busy} onClick={()=>sharedGroup(id)?c.setConfirm({title:'Can’t remove this friend',body:`You and ${name(id)} are both in the group “${sharedGroup(id).name}”. Leave that group, or remove them from it, before unfriending.`,blocked:true}):c.setConfirm({title:'Remove friend?',body:`Remove ${name(id)} from your friends? They stay in groups they already joined.`,label:'Remove friend',run:()=>removeFriend(me,id)})}><X size={16}/></button></PersonRow>)}</ul>:<p className="muted">No friends yet. Add someone by user ID or email.</p>}
    </div>
-   {outgoing.length>0&&<div className="goal-panel"><div className="panel-title"><span><RefreshCw size={15}/>waiting for them [{outgoing.length}]</span></div><ul className="people">{outgoing.map(id=><PersonRow key={id} c={c} id={id} detail={`${c.tag(id)} · request sent`}><button disabled={busy} aria-label={`Cancel request to ${name(id)}`} onClick={()=>act(()=>removeFriend(me,id))}>Cancel</button></PersonRow>)}</ul></div>}
+   {outgoing.length>0&&<div className="goal-panel"><div className="panel-title"><span><RefreshCw size={15}/>waiting for them [{outgoing.length}]</span></div><ul className="people">{outgoing.map(id=><PersonRow key={id} c={c} id={id} detail={`${c.tag(id)} · request sent`}><button disabled={busy} aria-label={`Cancel request to ${name(id)}`} onClick={()=>act(()=>cancelRequest(me,id))}>Cancel</button></PersonRow>)}</ul></div>}
   </section>
   <ConfirmDialog c={c}/>
  </div>;
@@ -139,8 +145,8 @@ export function GroupsPage({user,library,onAddPaper,onNewPaper,onLogin,onFriends
       {may.demote&&<button className="icon-button" aria-label={`Make ${name(id)} a member`} title="Remove admin rights" disabled={busy} onClick={()=>act(async()=>{await setMemberRole(group.id,id,'member');return `${name(id)} is now a member of “${group.name}”.`;})}><ShieldMinus size={14}/></button>}
       {may.remove&&<button className="icon-button" aria-label={`Remove ${name(id)} from group`} title="Remove from group" disabled={busy} onClick={()=>c.setConfirm({title:'Remove from group?',body:`Remove ${name(id)} from “${group.name}”? Papers they shared here are removed too.`,label:'Remove',run:()=>removeMember(group.id,id).then(reloadShares)})}><X size={13}/></button>}</li>;})}</ul>
      {!admin&&<p className="muted small">You're a member: you can share papers and leave. Admins add and remove people.</p>}
-     {admin&&<div className="group-actions">{addable.length?<label className="add-member">Add a friend<select aria-label="Add a friend to this group" value="" disabled={busy} onChange={e=>{const id=e.target.value;if(id)act(async()=>{await addMember(group.id,id);return `${name(id)} joined “${group.name}”.`;});}}><option value="">choose…</option>{addable.map(id=><option key={id} value={id}>{name(id)}</option>)}</select></label>
-      :<span className="muted small">{friends.length?'All your friends are in this group.':<>No friends to add yet. <button className="text-button link" onClick={onFriends}>Add friends</button></>}</span>}</div>}
+     {admin&&<div className="group-actions">{friends.length?<button disabled={busy} onClick={()=>setPicking('people')}><UserPlus size={15}/>Add people</button>
+      :<span className="muted small">No friends to add yet. <button className="text-button link" onClick={onFriends}>Add friends</button></span>}</div>}
     </div>
     <div className="section-heading"><h2>shared papers <span>[{tiles.length}]</span></h2>{sharesLoading&&<span className="subtle">loading…</span>}</div>
     {tiles.length?<div className="paper-grid shared-grid">{tiles.map(t=><SharedTile key={t.id} tile={t} me={me} profile={profile} library={library} busy={busy} onView={setViewing} onAdd={onAddPaper} onUnshare={v=>act(async()=>{await unshare(v.group_id,me,v.tile_id);await reloadShares();return 'Removed your copy from the group.';})} onTakeDown={admin?v=>c.setConfirm({title:'Take down this version?',body:`Remove ${name(v.user_id)}'s version of “${v.paper?.title}” from “${group.name}”? Their own library is not affected.`,label:'Take down',run:()=>unshare(v.group_id,v.user_id,v.tile_id).then(reloadShares)}):null}/>)}</div>
@@ -148,7 +154,8 @@ export function GroupsPage({user,library,onAddPaper,onNewPaper,onLogin,onFriends
    </>}
   </section>
   {group&&<button className="fab" aria-label={`Add papers to ${group.name}`} title="Add papers to this group" onClick={()=>setPicking(true)}><Plus size={26}/></button>}
-  {picking&&group&&<AddPapersDialog group={group} library={library} shares={shares} me={me} onChanged={reloadShares} onNew={()=>{setPicking(false);onNewPaper(group.id);}} onClose={()=>setPicking(false)}/>}
+  {picking==='people'&&group&&<FriendPicker title={`Add people to ${group.name}`} what="group" friends={friends} members={members} profile={profile} onClose={()=>setPicking(false)} onAdd={async id=>{await addMember(group.id,id);await c.refresh();}}/>}
+  {picking===true&&group&&<AddPapersDialog group={group} library={library} shares={shares} me={me} onChanged={reloadShares} onNew={()=>{setPicking(false);onNewPaper(group.id);}} onClose={()=>setPicking(false)}/>}
   {viewing&&<VersionModal version={viewing} profile={profile(viewing.user_id)} mine={viewing.user_id===me} onClose={()=>setViewing(null)}/>}
   <ConfirmDialog c={c}/>
  </div>;
@@ -219,5 +226,61 @@ export function ShareDialog({paper,user,onClose}){
   :!social.groups.length?<p>You are not in any groups yet. Create one on the Groups page.</p>
   :<ul className="share-list">{social.groups.map(g=>{const rows=shared.filter(r=>r.group_id===g.id),mine=rows.find(r=>r.user_id===user.id),count=new Set(rows.map(r=>r.user_id)).size,full=!mine&&count>=MAX_SHARERS;return <li key={g.id}><span><strong>{g.name}</strong><small>{count?`${count}/${MAX_SHARERS} people shared this paper`:'not shared here yet'}</small></span><button className={mine?'':'primary'} disabled={!!busy||full} aria-label={`${mine?'Unshare from':'Share to'} ${g.name}`} onClick={()=>toggle(g,mine)}>{busy===g.id?'Saving…':mine?<><Check size={14}/>Shared</>:full?'Full':<><Share2 size={14}/>Share</>}</button></li>;})}</ul>}
   <div className="modal-actions"><button onClick={onClose}>Done</button></div>
+ </div></Modal>;
+}
+
+/** Account details for the signed-in reader: who they are, their user ID, and a summary of their library. */
+export function AccountDetails({user,stats,onSignOut,onFriends}){
+ const [social]=useSocial(user);
+ const [copied,setCopied]=useState(false);
+ const meta=user.user_metadata||{};
+ const mine=social.profiles.find(p=>p.id===user.id);
+ const profile={id:user.id,email:user.email,display_name:mine?.display_name||meta.full_name||meta.name||'',avatar_url:mine?.avatar_url||meta.avatar_url||meta.picture||'',handle:mine?.handle};
+ const {friends}=friendLists(social.friendships,user.id);
+ const provider=user.app_metadata?.provider;
+ const date=iso=>iso?new Date(iso).toLocaleDateString(undefined,{year:'numeric',month:'short',day:'numeric'}):'—';
+ const numbers=[['papers',stats.papers],['read',stats.read],['projects',stats.projects],['friends',social.loading||social.error?'—':friends.length],['groups',social.loading||social.error?'—':social.groups.length]];
+ return <div className="account">
+  <div className="account-head"><Avatar profile={profile} size={56}/><div><strong>{displayName(profile)}</strong><span>{user.email}</span></div></div>
+  <dl className="account-rows">
+   <div><dt>User ID</dt><dd>{profile.handle?<><code>@{profile.handle}</code><button className="text-button" onClick={()=>navigator.clipboard?.writeText(profile.handle).then(()=>{setCopied(true);setTimeout(()=>setCopied(false),1500);}).catch(()=>{})}>{copied?<><Check size={13}/>Copied</>:'Copy'}</button></>:<span className="muted">{social.loading?'loading…':'not set up yet'}</span>}</dd></div>
+   <div><dt>Signed in with</dt><dd>{provider==='google'?'Google':provider||'email'}</dd></div>
+   <div><dt>Member since</dt><dd>{date(user.created_at)}</dd></div>
+   <div><dt>Last sign-in</dt><dd>{date(user.last_sign_in_at)}</dd></div>
+  </dl>
+  <ul className="account-stats" aria-label="Your workspace">{numbers.map(([label,value])=><li key={label}><strong>{value}</strong><span>{label}</span></li>)}</ul>
+  <p className="muted small">Your library, notes, projects, and PDFs are private to this account. Friends see only your name, photo, user ID, and the papers you share with a group.</p>
+  <div className="modal-actions"><button onClick={onFriends}><UserPlus size={15}/>Friends & user ID</button><button className="danger" onClick={onSignOut}><LogOut size={15}/>Sign out</button></div>
+ </div>;
+}
+
+/** Pop-up for friend requests that arrived since the reader last saw them. */
+export function RequestToast({requests,onView,onClose}){
+ if(!requests?.length)return null;
+ const first=requests[0],name=displayName(first.profile),more=requests.length-1;
+ return <div className="request-toast" role="status" aria-live="polite" aria-label="New friend request">
+  <Avatar profile={first.profile} size={38}/>
+  <div><strong>{more?`${requests.length} new friend requests`:'New friend request'}</strong><span>{name}{first.profile.handle?` (@${first.profile.handle})`:''}{more?` and ${more} more`:''} {more?'want':'wants'} to be friends.</span>
+   <div className="toast-actions"><button className="primary" onClick={onView}>View</button><button onClick={onClose}>Later</button></div></div>
+  <button className="icon-button" aria-label="Dismiss" onClick={onClose}><X size={15}/></button>
+ </div>;
+}
+
+/** Pop-up to add friends to a group or project: search by name, user ID, or email, then Add. */
+export function FriendPicker({title,what,friends,members,profile,onAdd,onClose}){
+ const [query,setQuery]=useState(''),[adding,setAdding]=useState(''),[error,setError]=useState(''),[added,setAdded]=useState([]);
+ const q=query.trim().toLowerCase().replace(/^@/,'');
+ const inside=id=>members.includes(id)||added.includes(id);
+ const shown=friends.filter(id=>{const p=profile(id);return !q||[displayName(p),p.handle,p.email].filter(Boolean).join(' ').toLowerCase().includes(q);})
+  .sort((a,b)=>inside(a)-inside(b)||displayName(profile(a)).localeCompare(displayName(profile(b))));
+ async function add(id){setAdding(id);setError('');try{await onAdd(id);setAdded(a=>[...a,id]);}catch(e){setError(e.message||'Could not add them.');}finally{setAdding('');}}
+ return <Modal title={title} onClose={()=>{if(!adding)onClose();}}><div className="modal-body friend-picker">
+  <label className="search"><Search size={16}/><input aria-label="Search friends" placeholder="search by name, @user_id, or email" value={query} onChange={e=>setQuery(e.target.value)} autoFocus/></label>
+  {error&&<div className="alert error" role="alert">{error}</div>}
+  {shown.length?<ul className="people picker-people">{shown.map(id=>{const p=profile(id),done=inside(id);return <li key={id}><Avatar profile={p}/><span><strong>{displayName(p)}</strong><small>{p.handle?`@${p.handle}`:p.email||''}</small></span>
+   {done?<span className="in-library"><Check size={13}/>{added.includes(id)?'Added':`In this ${what}`}</span>:<button className="primary" disabled={!!adding} aria-label={`Add ${displayName(p)}`} onClick={()=>add(id)}>{adding===id?'Adding…':<><Plus size={14}/>Add</>}</button>}</li>;})}</ul>
+   :<p className="muted">{friends.length?'No friends match that search.':'You have no friends to add yet. Add some on the Friends page first.'}</p>}
+  <p className="muted small">Only friends can be added. Find new people by user ID on the Friends page.</p>
+  <div className="modal-actions"><button onClick={onClose} disabled={!!adding}>Done</button></div>
  </div></Modal>;
 }

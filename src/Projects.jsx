@@ -1,0 +1,294 @@
+import React, {useCallback, useEffect, useState} from 'react';
+import {FolderKanban, Plus, Trash2, Pencil, Camera, Presentation, FileText, Sheet, HardDrive, Github, FileCode, NotebookPen, BookOpen, Link as LinkIcon, Eye, EyeOff, X, Check, ArrowUpRight, ChevronUp, ChevronDown, History, Users, UserPlus, Share2, Lock, Crown, LogOut} from 'lucide-react';
+import {Modal, Points} from './ui';
+import {safeUrl, shortAuthors} from './research';
+import {PROJECT_TEMPLATES, SNAPSHOT_SECTIONS, newProject, projectProgress, projectPaperEntries, findInLibrary, mergePaperRefs, toSharedData, sharedData, captureSnapshot, cleanLinks, slidesEmbedUrl, LINK_LABELS} from './projects-core';
+import {cloud} from './storage';
+import {loadSocial, loadSharedProjects, loadSharedProject, createSharedProject, saveSharedProject, deleteSharedProject, addProjectMember, removeProjectMember, GROUPS_SETUP} from './social';
+import {friendLists, displayName} from './social-core';
+import {Avatar, FriendPicker} from './Groups';
+
+const ICONS = {slides: Presentation, doc: FileText, sheet: Sheet, drive: HardDrive, overleaf: FileCode, github: Github, colab: NotebookPen, paper: BookOpen, link: LinkIcon};
+const day = iso => iso ? new Date(iso).toLocaleDateString(undefined, {year: 'numeric', month: 'short', day: 'numeric'}) : '';
+const uid = () => crypto.randomUUID();
+
+/** One link chip; Google Slides decks can be previewed inline. */
+function LinkChip({link, onRemove, busy}) {
+  const [open, setOpen] = useState(false);
+  const href = safeUrl(link.url), Icon = ICONS[link.kind] || LinkIcon, embed = link.kind === 'slides' ? slidesEmbedUrl(link.url) : '';
+  if (!href) return null;
+  return <li className={`link-chip ${link.kind}`}>
+    <div className="link-row"><a href={href} target="_blank" rel="noreferrer"><Icon size={15}/><span>{link.label}</span><small>{LINK_LABELS[link.kind]}</small><ArrowUpRight size={13}/></a>
+      {embed && <button className="text-button" aria-expanded={open} onClick={() => setOpen(!open)}>{open ? <><EyeOff size={13}/>Hide preview</> : <><Eye size={13}/>Preview</>}</button>}
+      {onRemove && <button className="icon-button" aria-label={`Remove link ${link.label}`} disabled={busy} onClick={onRemove}><X size={14}/></button>}</div>
+    {open && embed && <div className="slides-embed"><iframe src={embed} title={`${link.label} preview`} loading="lazy" allowFullScreen referrerPolicy="no-referrer"/><p className="muted small">The preview shows only when the deck is shared or published; otherwise open it in Google Slides.</p></div>}
+  </li>;
+}
+function LinkRows({rows, setRows}) {
+  const set = (i, key, value) => setRows(rows.map((r, j) => j === i ? {...r, [key]: value} : r));
+  return <div className="link-rows">{rows.map((r, i) => <div key={i} className="link-input">
+    <input aria-label={`Link ${i + 1} URL`} placeholder="https://docs.google.com/presentation/d/…" value={r.url} onChange={e => set(i, 'url', e.target.value)}/>
+    <input aria-label={`Link ${i + 1} label`} placeholder="label (optional)" value={r.label} maxLength={80} onChange={e => set(i, 'label', e.target.value)}/>
+    <button type="button" className="icon-button" aria-label={`Remove link ${i + 1}`} onClick={() => setRows(rows.filter((_, j) => j !== i))}><X size={14}/></button>
+  </div>)}<button type="button" className="text-button add-link" onClick={() => setRows([...rows, {url: '', label: ''}])}><Plus size={13}/>Add a link</button></div>;
+}
+function invalidLinks(rows) { return rows.filter(r => r.url.trim()).length !== cleanLinks(rows.filter(r => r.url.trim())).length; }
+
+/** Shared projects plus the profiles and friends needed to show and add members. Refreshes on focus and every 30 s. */
+function useSharedProjects(user) {
+  const [state, setState] = useState({ready: false, error: '', projects: [], profiles: [], friends: []});
+  const reload = useCallback(async () => {
+    if (!cloud || !user) { setState({ready: true, error: '', projects: [], profiles: [], friends: []}); return; }
+    try {
+      const [projects, social] = await Promise.all([loadSharedProjects(), loadSocial()]);
+      setState({ready: true, error: '', projects, profiles: social.profiles, friends: friendLists(social.friendships, user.id).friends});
+    } catch (e) { setState(s => ({...s, ready: true, error: e.message})); }
+  }, [user?.id]);
+  useEffect(() => {
+    reload();
+    if (!cloud || !user) return;
+    const timer = setInterval(() => { if (document.visibilityState === 'visible') reload(); }, 30000);
+    window.addEventListener('focus', reload);
+    return () => { clearInterval(timer); window.removeEventListener('focus', reload); };
+  }, [reload]);
+  return [state, setState, reload];
+}
+
+export function ProjectsPage({user, projects: privateProjects, papers, busy: libraryBusy, onSave, onOpenPaper, onAddPaper, onLogin}) {
+  const [activeId, setActiveId] = useState(null), [modal, setModal] = useState(null), [error, setError] = useState(''), [notice, setNotice] = useState(''), [working, setWorking] = useState(false);
+  const [shared, setShared, reloadShared] = useSharedProjects(user);
+  const busy = libraryBusy || working;
+  const projects = [...shared.projects, ...privateProjects];
+  // The open project is looked up by id on every render, so it never goes stale.
+  const active = projects.find(p => p.id === activeId) || projects[0] || null;
+  const profile = id => shared.profiles.find(p => p.id === id) || (id === user?.id ? {id, email: user.email} : {id});
+  async function attempt(fn) { setError(''); setNotice(''); try { await fn(); return true; } catch (e) { setError(e.message || 'Could not save the project.'); return false; } }
+  /** Apply a change to one project. Shared saves that clash with a friend's edit reload and re-apply it. */
+  const update = (project, fn) => attempt(async () => {
+    const stamp = p => ({...fn(p), updatedAt: new Date().toISOString()});
+    if (!project.shared) { await onSave(privateProjects.map(p => p.id === project.id ? stamp(p) : p)); return; }
+    setWorking(true);
+    try {
+      let current = shared.projects.find(p => p.id === project.id) || project;
+      for (let tries = 0; tries < 3; tries++) {
+        const next = stamp(current);
+        const version = await saveSharedProject(current.id, sharedData(next), current.shared.version);
+        if (version) {
+          const saved = {...next, shared: {...current.shared, version, updatedBy: user.id, updatedAt: next.updatedAt}};
+          setShared(s => ({...s, projects: s.projects.map(p => p.id === saved.id ? saved : p)}));
+          return;
+        }
+        current = await loadSharedProject(project.id); // a friend saved first: start again from theirs
+        if (!current) throw new Error('This project is no longer shared with you.');
+        setShared(s => ({...s, projects: s.projects.map(p => p.id === current.id ? current : p)}));
+      }
+      throw new Error('Friends are editing this project right now. Please try again.');
+    } finally { setWorking(false); }
+  });
+  const withWork = fn => attempt(async () => { setWorking(true); try { await fn(); } finally { setWorking(false); } });
+  async function shareProject(project) {
+    if (!user) { onLogin(); return; }
+    await withWork(async () => {
+      const id = await createSharedProject(toSharedData(project, papers));
+      await reloadShared();
+      setActiveId(id);
+      try { await onSave(privateProjects.filter(p => p.id !== project.id)); }
+      catch { setNotice('The project is shared, but its private copy could not be removed. Delete the private copy yourself.'); return; }
+      setNotice(`“${project.title}” is now shared. Add friends to it below.`);
+    });
+  }
+  async function removeProject(project) {
+    if (project.shared) await withWork(async () => { await deleteSharedProject(project.id); await reloadShared(); });
+    else await attempt(() => onSave(privateProjects.filter(p => p.id !== project.id)));
+    setActiveId(null); setModal(null);
+  }
+  const closeAfter = ok => { if (ok) setModal(null); };
+  return <div className="groups-split projects-split">
+    <aside className="group-list goal-panel" aria-label="Your projects">
+      <div className="panel-title"><span><FolderKanban size={15}/>projects [{projects.length}]</span><button className="primary small-primary" disabled={busy} onClick={() => setModal({kind: 'new'})}><Plus size={14}/>New project</button></div>
+      {projects.length ? <ul className="group-items" role="tablist" aria-orientation="vertical">{projects.map(p => { const g = projectProgress(p); return <li key={p.id}><button role="tab" aria-selected={p.id === active?.id} className={p.id === active?.id ? 'group-item chosen' : 'group-item'} onClick={() => setActiveId(p.id)}>
+        <span className="group-item-name">{p.title}</span>
+        <span className="project-item-meta"><small>{g.stage} · stage {g.stageIndex + 1}/{g.stageCount}</small><progress aria-label={`${p.title} progress`} max={100} value={g.pct}/><small>{g.pct}%</small></span>
+        {p.shared ? <span className="group-item-meta"><span className="stacked">{p.shared.members.slice(0, 4).map(id => <Avatar key={id} profile={profile(id)} size={20}/>)}</span><small><Users size={11}/> shared · {p.shared.members.length}</small></span> : <span className="private-tag"><Lock size={11}/>private</span>}
+      </button></li>; })}</ul> : <p className="muted small">No projects yet. Start one from a template.</p>}
+      {shared.error && shared.error !== GROUPS_SETUP && <p className="form-error small">Shared projects could not load: {shared.error}</p>}
+    </aside>
+    <section className="group-view">
+      {error && <div className="alert error" role="alert">{error}<button aria-label="Dismiss error" onClick={() => setError('')}><X size={16}/></button></div>}
+      {notice && <div className="alert" role="status">{notice}<button aria-label="Dismiss message" onClick={() => setNotice('')}><X size={16}/></button></div>}
+      {!active ? <div className="empty"><FolderKanban/><h3>No projects yet</h3><p>A project tracks a piece of research through its workflow, links your papers and decks, and keeps dated snapshots of progress. Share it with friends to work on it together.</p><button className="primary" onClick={() => setModal({kind: 'new'})}><Plus size={15}/>New project</button></div>
+        : <>
+          <MembersBar project={active} user={user} busy={busy} profile={profile} friends={shared.friends} setupMissing={shared.error === GROUPS_SETUP}
+            onShare={() => shareProject(active)} onLogin={onLogin}
+            onPick={() => setModal({kind: 'people'})}
+            onRemove={id => setModal({kind: 'removeMember', member: id})} onLeave={() => setModal({kind: 'leave'})}/>
+          <ProjectView key={active.id} project={active} papers={papers} busy={busy} update={fn => update(active, fn)} onOpenPaper={onOpenPaper} onAddPaper={onAddPaper} setModal={setModal} profile={profile} me={user?.id}/>
+        </>}
+    </section>
+    {/* Dialogs about a project render only while it exists: deleting one updates the list before the dialog closes. */}
+    {modal?.kind === 'new' && <NewProjectModal busy={busy} onClose={() => setModal(null)} onCreate={async p => { if (await attempt(() => onSave([p, ...privateProjects]))) { setActiveId(p.id); setModal(null); } }}/>}
+    {active && modal?.kind === 'edit' && <EditProjectModal project={active} busy={busy} onClose={() => setModal(null)} onSave={async next => closeAfter(await update(active, p => ({...p, title: next.title, description: next.description, stages: next.stages, currentStage: next.currentStage})))}/>}
+    {active && modal?.kind === 'snapshot' && <SnapshotModal project={active} papers={papers} busy={busy} onClose={() => setModal(null)} onSave={async snap => closeAfter(await update(active, p => ({...p, snapshots: [{...snap, by: user?.id || null}, ...(p.snapshots || [])]})))}/>}
+    {active && modal?.kind === 'papers' && <LinkPapersModal project={active} papers={papers} busy={busy} onClose={() => setModal(null)} onSave={async ids => closeAfter(await update(active, p => p.shared || Array.isArray(p.paperRefs) ? {...p, paperRefs: mergePaperRefs(p.paperRefs || [], papers, ids)} : {...p, paperIds: ids}))}/>}
+    {active && modal?.kind === 'delete' && <Modal title="Delete this project?" onClose={() => setModal(null)}><div className="modal-body"><p>Delete “{active.title}” with its workflow and {active.snapshots?.length || 0} snapshots{active.shared ? ' for everyone in it' : ''}? Papers stay in everyone's libraries.</p><div className="modal-actions"><button onClick={() => setModal(null)}>Keep project</button><button className="danger" disabled={busy} onClick={() => removeProject(active)}><Trash2 size={15}/>Delete project</button></div></div></Modal>}
+    {active && modal?.kind === 'deleteSnapshot' && <Modal title="Delete this snapshot?" onClose={() => setModal(null)}><div className="modal-body"><p>Delete the snapshot from {day(modal.snapshot.at)}? This cannot be undone.</p><div className="modal-actions"><button onClick={() => setModal(null)}>Keep snapshot</button><button className="danger" disabled={busy} onClick={async () => closeAfter(await update(active, p => ({...p, snapshots: p.snapshots.filter(s => s.id !== modal.snapshot.id)})))}>Delete snapshot</button></div></div></Modal>}
+    {active?.shared && modal?.kind === 'people' && <FriendPicker title={`Add people to ${active.title}`} what="project" friends={shared.friends} members={active.shared.members} profile={profile} onClose={() => setModal(null)} onAdd={async id => { await addProjectMember(active.id, id); await reloadShared(); }}/>}
+    {active?.shared && modal?.kind === 'removeMember' && <Modal title="Remove from project?" onClose={() => setModal(null)}><div className="modal-body"><p>Remove {displayName(profile(modal.member))} from “{active.title}”? Their own library is not affected.</p><div className="modal-actions"><button onClick={() => setModal(null)}>Cancel</button><button className="danger" disabled={busy} onClick={async () => closeAfter(await withWork(async () => { await removeProjectMember(active.id, modal.member); await reloadShared(); }))}>Remove</button></div></div></Modal>}
+    {active?.shared && modal?.kind === 'leave' && <Modal title="Leave this project?" onClose={() => setModal(null)}><div className="modal-body"><p>Leave “{active.title}”? You will no longer see it unless the owner adds you again.</p><div className="modal-actions"><button onClick={() => setModal(null)}>Stay</button><button className="danger" disabled={busy} onClick={async () => { if (await withWork(async () => { await removeProjectMember(active.id, user.id); await reloadShared(); })) { setActiveId(null); setModal(null); } }}><LogOut size={15}/>Leave project</button></div></div></Modal>}
+  </div>;
+}
+
+/** Who is on the project, and the controls to share it, add friends, remove people, or leave. */
+function MembersBar({project, user, busy, profile, friends, setupMissing, onShare, onLogin, onPick, onRemove, onLeave}) {
+  if (!project.shared) return <div className="members-bar private goal-panel">
+    <span><Lock size={14}/> Private project: only you can see it.</span>
+    {!cloud ? <small className="muted">Sharing needs an account (see README).</small>
+      : !user ? <button disabled={busy} onClick={onLogin}><UserPlus size={14}/>Sign in to share with friends</button>
+      : setupMissing ? <small className="muted">Run supabase/groups.sql to share projects.</small>
+      : <button className="primary" disabled={busy} onClick={onShare}><Share2 size={14}/>Share with friends</button>}
+  </div>;
+  const owner = project.shared.ownerId === user?.id;
+  const editor = project.shared.updatedBy && profile(project.shared.updatedBy);
+  return <div className="members-bar goal-panel">
+    <div className="members-bar-top"><span><Users size={14}/> Shared project · everyone here can edit</span>{editor && <small className="muted">last edit by {project.shared.updatedBy === user?.id ? 'you' : displayName(editor)}</small>}</div>
+    <ul className="member-row" aria-label="Project members">{[...project.shared.members].sort((a, b) => (b === project.shared.ownerId) - (a === project.shared.ownerId)).map(id => <li key={id} className={id === project.shared.ownerId ? 'member-chip owner' : 'member-chip'}><Avatar profile={profile(id)} size={24}/><span>{id === user?.id ? 'you' : displayName(profile(id))}</span>{id === project.shared.ownerId && <span className="role-badge"><Crown size={11}/>owner</span>}
+      {owner && id !== user?.id && <button className="icon-button" aria-label={`Remove ${displayName(profile(id))} from project`} disabled={busy} onClick={() => onRemove(id)}><X size={13}/></button>}</li>)}</ul>
+    <div className="group-actions">
+      {owner ? (friends.length ? <button disabled={busy} onClick={onPick}><UserPlus size={14}/>Add people</button>
+        : <span className="muted small">Add friends on the Friends page, then add them here.</span>)
+        : <span className="muted small">Only the owner adds or removes people.</span>}
+      {!owner && <button disabled={busy} onClick={onLeave}><LogOut size={14}/>Leave project</button>}
+    </div>
+  </div>;
+}
+
+function ProjectView({project, papers, busy, update, onOpenPaper, onAddPaper, setModal, profile, me}) {
+  const g = projectProgress(project);
+  const [viewStage, setViewStage] = useState(project.currentStage), [task, setTask] = useState(''), [link, setLink] = useState({url: '', label: ''}), [linkError, setLinkError] = useState('');
+  const stage = project.stages.find(s => s.id === viewStage) || project.stages[g.stageIndex];
+  const linked = projectPaperEntries(project, papers);
+  const canDelete = !project.shared || project.shared.ownerId === me;
+  const template = PROJECT_TEMPLATES.find(t => t.id === project.template);
+  const setTasks = fn => update(p => ({...p, stages: p.stages.map(s => s.id === stage.id ? {...s, tasks: fn(s.tasks)} : s)}));
+  return <>
+    <div className="group-head goal-panel">
+      <div className="group-head-top"><div><div className="eyebrow">{template?.name || 'project'} · started {day(project.createdAt)} · {project.snapshots?.length || 0} snapshots</div><h2>{project.title}</h2>{project.description && <p className="project-description">{project.description}</p>}</div>
+        <div className="head-buttons"><button className="primary" disabled={busy} onClick={() => setModal({kind: 'snapshot'})}><Camera size={15}/>Take snapshot</button><button disabled={busy} onClick={() => setModal({kind: 'edit'})}><Pencil size={14}/>Edit</button>{canDelete && <button className="danger icon-only" aria-label="Delete project" disabled={busy} onClick={() => setModal({kind: 'delete'})}><Trash2 size={15}/></button>}</div></div>
+      <div className="goal-meter"><progress aria-label="Project progress" max={100} value={g.pct}/><span className="goal-meter-text"><strong>{g.done}/{g.total}</strong> tasks · {g.pct}% · now in <b>{g.stage}</b></span></div>
+    </div>
+
+    <section className="goal-panel">
+      <div className="panel-title"><span><FolderKanban size={15}/>workflow</span><small className="muted">click a stage to see its tasks</small></div>
+      <ol className="workflow" aria-label="Workflow stages">{project.stages.map((s, i) => { const done = s.tasks.length > 0 && s.tasks.every(x => x.done), current = s.id === project.currentStage;
+        return <li key={s.id} className={`${current ? 'current' : ''} ${i < g.stageIndex ? 'past' : ''} ${done ? 'done' : ''} ${s.id === stage?.id ? 'viewing' : ''}`}><button onClick={() => setViewStage(s.id)} aria-current={current ? 'step' : undefined}><span className="step-dot">{done ? <Check size={12}/> : i + 1}</span><span className="step-name">{s.name}</span><small>{s.tasks.filter(x => x.done).length}/{s.tasks.length}</small></button></li>; })}</ol>
+      {stage && <div className="stage-detail">
+        <div className="stage-detail-head"><h3>{stage.name}</h3>{stage.id === project.currentStage ? <span className="current-badge">current stage</span> : <button disabled={busy} onClick={() => update(p => ({...p, currentStage: stage.id}))}>Make this the current stage</button>}</div>
+        <ul className="task-list">{stage.tasks.map(x => <li key={x.id} className={x.done ? 'done' : ''}><label><input type="checkbox" checked={x.done} disabled={busy} onChange={() => setTasks(ts => ts.map(y => y.id === x.id ? {...y, done: !y.done} : y))}/><span>{x.text}</span></label><button className="icon-button" aria-label={`Delete task ${x.text}`} disabled={busy} onClick={() => setTasks(ts => ts.filter(y => y.id !== x.id))}><X size={13}/></button></li>)}
+          {!stage.tasks.length && <li className="muted small">No tasks in this stage yet.</li>}</ul>
+        <form className="inline-form" onSubmit={e => { e.preventDefault(); const text = task.trim(); if (!text) return; setTasks(ts => [...ts, {id: uid(), text: text.slice(0, 200), done: false}]).then(() => setTask('')); }}><input aria-label={`New task for ${stage.name}`} placeholder="add a task…" value={task} onChange={e => setTask(e.target.value)}/><button disabled={busy || !task.trim()} type="submit"><Plus size={14}/>Add</button></form>
+      </div>}
+    </section>
+
+    <div className="project-columns">
+      <section className="goal-panel">
+        <div className="panel-title"><span><LinkIcon size={15}/>links & decks</span></div>
+        {project.links.length ? <ul className="link-list">{project.links.map((l, i) => <LinkChip key={l.url + i} link={l} busy={busy} onRemove={() => update(p => ({...p, links: p.links.filter((_, j) => j !== i)}))}/>)}</ul> : <p className="muted small">Add your Google Slides deck, docs, Overleaf, repo, or notebook.</p>}
+        <form className="link-add" onSubmit={e => { e.preventDefault(); const clean = cleanLinks([link]); if (!clean.length) { setLinkError('Use a full http or https link.'); return; } setLinkError(''); update(p => ({...p, links: [...p.links, ...clean].slice(0, 20)})).then(() => setLink({url: '', label: ''})); }}>
+          <input aria-label="Link URL" placeholder="paste a Google Slides, Docs, GitHub… link" value={link.url} onChange={e => setLink({...link, url: e.target.value})}/>
+          <div className="inline-form"><input aria-label="Link label" placeholder="label (optional)" maxLength={80} value={link.label} onChange={e => setLink({...link, label: e.target.value})}/><button disabled={busy || !link.url.trim()} type="submit"><Plus size={14}/>Add link</button></div>
+          {linkError && <p className="form-error small" role="alert">{linkError}</p>}
+        </form>
+      </section>
+      <section className="goal-panel">
+        <div className="panel-title"><span><BookOpen size={15}/>papers [{linked.length}]</span><button className="text-button" disabled={busy} onClick={() => setModal({kind: 'papers'})}>Choose papers</button></div>
+        {linked.length ? <ul className="project-papers">{linked.map(({ref, paper}, i) => <li key={(ref.keys[0] || ref.title) + i}>{paper
+          ? <button className="related" onClick={() => onOpenPaper(paper)}><span><strong>{paper.title}</strong><small>{[shortAuthors(paper.authors || ''), paper.year, paper.status].filter(Boolean).join(' · ')}</small></span><ArrowUpRight size={15}/></button>
+          : <div className="related not-mine"><span><strong>{ref.title || 'Untitled paper'}</strong><small>{[shortAuthors(ref.authors || ''), ref.year, 'not in your library'].filter(Boolean).join(' · ')}</small></span>
+              <span className="ref-actions">{safeUrl(ref.url) && <a href={safeUrl(ref.url)} target="_blank" rel="noreferrer" aria-label={`Open ${ref.title}`}><ArrowUpRight size={15}/></a>}<button className="text-button" disabled={busy} onClick={() => onAddPaper(ref)}><Plus size={13}/>Add to my library</button></span></div>}</li>)}</ul> : <p className="muted small">Link papers from your library that this project builds on. In a shared project, everyone sees them.</p>}
+      </section>
+    </div>
+
+    <section className="snapshots">
+      <div className="section-heading"><h2><History size={16}/> snapshots <span>[{project.snapshots?.length || 0}]</span></h2></div>
+      {project.snapshots?.length ? <ol className="snapshot-list">{project.snapshots.map(s => <SnapshotCard key={s.id} snapshot={s} busy={busy} onDelete={() => setModal({kind: 'deleteSnapshot', snapshot: s})}/>)}</ol>
+        : <div className="empty"><Camera/><h3>No snapshots yet</h3><p>A snapshot records where the project stands today: the stage, task progress, a short write-up, and links such as this week's slides.</p><button className="primary" disabled={busy} onClick={() => setModal({kind: 'snapshot'})}><Camera size={15}/>Take the first snapshot</button></div>}
+    </section>
+  </>;
+}
+
+function SnapshotCard({snapshot: s, busy, onDelete}) {
+  const st = s.state || {};
+  return <li className="goal-panel snapshot-card" aria-label={`Snapshot ${s.title || day(s.at)}`}>
+    <div className="snapshot-head"><div><div className="eyebrow">{day(s.at)} · stage {st.stageIndex + 1}/{st.stageCount} · {st.stage}</div><h3>{s.title || `Snapshot ${day(s.at)}`}</h3></div><button className="icon-button" aria-label="Delete snapshot" disabled={busy} onClick={onDelete}><Trash2 size={14}/></button></div>
+    <div className="snapshot-state"><span><b>{st.done}/{st.total}</b> tasks ({st.pct}%)</span>{st.papers > 0 && <span><b>{st.papersRead}/{st.papers}</b> papers read</span>}
+      <span className="stage-strip" aria-hidden="true">{(st.stages || []).map((x, i) => <i key={i} title={`${x.name}: ${x.done}/${x.total}`} className={i < st.stageIndex ? 'past' : i === st.stageIndex ? 'current' : ''}/>)}</span></div>
+    {SNAPSHOT_SECTIONS.filter(([key]) => s.sections?.[key]).map(([key, label]) => <section key={key}><h4>{label}</h4><Points text={s.sections[key]}/></section>)}
+    {s.links?.length > 0 && <ul className="link-list">{s.links.map((l, i) => <LinkChip key={l.url + i} link={l}/>)}</ul>}
+  </li>;
+}
+
+function SnapshotModal({project, papers, busy, onClose, onSave}) {
+  const [title, setTitle] = useState(''), [sections, setSections] = useState({}), [rows, setRows] = useState([{url: '', label: ''}]), [error, setError] = useState('');
+  const g = projectProgress(project);
+  return <Modal title="Take a snapshot" wide dismissBackdrop={false} onClose={() => { if (!busy) onClose(); }}><form className="modal-body" onSubmit={e => { e.preventDefault();
+      if (invalidLinks(rows)) { setError('Every link needs a full http or https address.'); return; }
+      if (!title.trim() && !Object.values(sections).some(v => v.trim()) && !rows.some(r => r.url.trim())) { setError('Write at least a title, one section, or a link.'); return; }
+      onSave(captureSnapshot(project, papers, {title, sections, links: rows}));
+    }}>
+    <p className="muted small">Records today's state with your notes: stage <b>{g.stage}</b> ({g.stageIndex + 1}/{g.stageCount}), <b>{g.done}/{g.total}</b> tasks done.</p>
+    <label>Title<input aria-label="Snapshot title" placeholder={`Week of ${day(new Date().toISOString())}`} maxLength={120} value={title} onChange={e => setTitle(e.target.value)}/></label>
+    {SNAPSHOT_SECTIONS.map(([key, label, hint]) => <label key={key}>{label}<textarea aria-label={label} rows={key === 'summary' ? 2 : 3} placeholder={hint} value={sections[key] || ''} onChange={e => setSections({...sections, [key]: e.target.value})}/></label>)}
+    <fieldset className="snapshot-links"><legend>Links <span className="muted">(slides for this update, docs, results…)</span></legend><LinkRows rows={rows} setRows={setRows}/></fieldset>
+    {error && <div className="alert error" role="alert">{error}</div>}
+    <div className="modal-actions"><button type="button" onClick={onClose} disabled={busy}>Cancel</button><button className="primary" disabled={busy} type="submit"><Camera size={15}/>Save snapshot</button></div>
+  </form></Modal>;
+}
+
+function NewProjectModal({busy, onClose, onCreate}) {
+  const [title, setTitle] = useState(''), [description, setDescription] = useState(''), [templateId, setTemplateId] = useState('research-paper');
+  return <Modal title="New project" wide onClose={() => { if (!busy) onClose(); }}><form className="modal-body" onSubmit={e => { e.preventDefault(); if (!title.trim()) return; onCreate(newProject({title, description, templateId})); }}>
+    <label>Project name<input aria-label="Project name" required maxLength={120} placeholder="e.g. Sparse attention on CIM accelerators" value={title} onChange={e => setTitle(e.target.value)}/></label>
+    <label>Description <span className="muted">(optional)</span><textarea aria-label="Project description" rows={2} maxLength={600} value={description} onChange={e => setDescription(e.target.value)}/></label>
+    <fieldset className="template-picker"><legend>Start from a template</legend>{PROJECT_TEMPLATES.map(t => <label key={t.id} className={t.id === templateId ? 'template-card chosen' : 'template-card'}>
+      <input type="radio" name="template" value={t.id} checked={t.id === templateId} onChange={() => setTemplateId(t.id)}/>
+      <strong>{t.name}</strong><small>{t.blurb}</small><span className="template-stages">{t.stages.map(s => s.name).join(' → ')}</span></label>)}</fieldset>
+    <div className="modal-actions"><button type="button" onClick={onClose}>Cancel</button><button className="primary" disabled={busy || !title.trim()} type="submit"><Plus size={15}/>Create project</button></div>
+  </form></Modal>;
+}
+
+function EditProjectModal({project, busy, onClose, onSave}) {
+  const [title, setTitle] = useState(project.title), [description, setDescription] = useState(project.description || ''), [stages, setStages] = useState(project.stages), [error, setError] = useState('');
+  const move = (i, d) => { const next = [...stages]; [next[i], next[i + d]] = [next[i + d], next[i]]; setStages(next); };
+  return <Modal title="Edit project" wide dismissBackdrop={false} onClose={() => { if (!busy) onClose(); }}><form className="modal-body" onSubmit={e => { e.preventDefault();
+      const named = stages.map(s => ({...s, name: s.name.trim()})).filter(s => s.name);
+      if (!title.trim()) { setError('Please name the project.'); return; }
+      if (!named.length) { setError('Keep at least one stage.'); return; }
+      onSave({...project, title: title.trim(), description: description.trim(), stages: named, currentStage: named.some(s => s.id === project.currentStage) ? project.currentStage : named[0].id});
+    }}>
+    <label>Project name<input aria-label="Project name" maxLength={120} value={title} onChange={e => setTitle(e.target.value)}/></label>
+    <label>Description<textarea aria-label="Project description" rows={2} maxLength={600} value={description} onChange={e => setDescription(e.target.value)}/></label>
+    <fieldset className="stage-editor"><legend>Workflow stages <span className="muted">(tasks stay with their stage)</span></legend>
+      {stages.map((s, i) => <div key={s.id} className="stage-row"><span className="step-dot">{i + 1}</span><input aria-label={`Stage ${i + 1} name`} maxLength={60} value={s.name} onChange={e => setStages(stages.map(x => x.id === s.id ? {...x, name: e.target.value} : x))}/>
+        <button type="button" className="icon-button" aria-label={`Move ${s.name} up`} disabled={i === 0} onClick={() => move(i, -1)}><ChevronUp size={15}/></button>
+        <button type="button" className="icon-button" aria-label={`Move ${s.name} down`} disabled={i === stages.length - 1} onClick={() => move(i, 1)}><ChevronDown size={15}/></button>
+        <button type="button" className="icon-button" aria-label={`Remove stage ${s.name}`} onClick={() => setStages(stages.filter(x => x.id !== s.id))}><X size={15}/></button></div>)}
+      <button type="button" className="text-button add-link" onClick={() => setStages([...stages, {id: uid(), name: 'New stage', tasks: []}])}><Plus size={13}/>Add a stage</button>
+    </fieldset>
+    {error && <div className="alert error" role="alert">{error}</div>}
+    <div className="modal-actions"><button type="button" onClick={onClose}>Cancel</button><button className="primary" disabled={busy} type="submit">Save project</button></div>
+  </form></Modal>;
+}
+
+function LinkPapersModal({project, papers, busy, onClose, onSave}) {
+  // Shared projects keep references: start with the library papers that match them.
+  const [picked, setPicked] = useState(() => new Set(Array.isArray(project.paperRefs) ? project.paperRefs.map(r => findInLibrary(r, papers)?.id).filter(Boolean) : project.paperIds || [])), [filter, setFilter] = useState('');
+  const q = filter.trim().toLowerCase();
+  const shown = papers.filter(p => picked.has(p.id) || !q || [p.title, p.authors, ...(p.groups || [])].join(' ').toLowerCase().includes(q));
+  const toggle = id => setPicked(prev => { const next = new Set(prev); next.has(id) ? next.delete(id) : next.add(id); return next; });
+  return <Modal title="Papers in this project" wide onClose={() => { if (!busy) onClose(); }}><div className="modal-body">
+    <input aria-label="Filter papers" placeholder="filter your library…" value={filter} onChange={e => setFilter(e.target.value)}/>
+    <ul className="paper-checklist">{shown.map(p => <li key={p.id}><label className={picked.has(p.id) ? 'picker-row on' : 'picker-row'}><input type="checkbox" checked={picked.has(p.id)} onChange={() => toggle(p.id)}/><span><strong>{p.title}</strong><small>{[p.venue, p.year, p.status].filter(Boolean).join(' · ')}</small></span></label></li>)}
+      {!shown.length && <li className="muted">No papers match.</li>}</ul>
+    <div className="modal-actions"><button onClick={onClose}>Cancel</button><button className="primary" disabled={busy} onClick={() => onSave(papers.filter(p => picked.has(p.id)).map(p => p.id))}>Save ({picked.size})</button></div>
+  </div></Modal>;
+}

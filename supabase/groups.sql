@@ -9,6 +9,8 @@
 --  * Group roles: admins add friends, remove members, promote members, and take down shared papers;
 --    members share and leave. The owner (creator) is always an admin and alone can remove or demote
 --    admins and delete the group. Leaving or being removed deletes your shares there.
+--  * Shared projects: the owner adds friends; every member edits the project (saves are
+--    versioned, so simultaneous edits never overwrite each other); only the owner deletes it.
 --  * Every account gets a unique user ID (e.g. ada_4821) that friends can use instead of an email.
 
 create table if not exists public.profiles (
@@ -68,6 +70,23 @@ create table if not exists public.group_shares (
 );
 create index if not exists group_shares_tile on public.group_shares (group_id, tile_id);
 
+-- Projects shared with friends. Private projects stay in the owner's library document instead.
+create table if not exists public.shared_projects (
+  id uuid primary key default gen_random_uuid(),
+  owner_id uuid not null references auth.users(id) on delete cascade,
+  data jsonb not null check (jsonb_typeof(data) = 'object' and pg_column_size(data) < 1000000),
+  version integer not null default 1,
+  updated_at timestamptz not null default now(),
+  updated_by uuid references auth.users(id) on delete set null
+);
+create table if not exists public.project_members (
+  project_id uuid not null references public.shared_projects(id) on delete cascade,
+  user_id uuid not null references auth.users(id) on delete cascade,
+  added_at timestamptz not null default now(),
+  primary key (project_id, user_id)
+);
+create index if not exists project_members_user on public.project_members (user_id);
+
 -- Helpers run with the owner's rights so policies can look at membership without recursing.
 create or replace function public.is_group_member(target uuid) returns boolean
 language sql stable security definer set search_path = '' as $$
@@ -95,7 +114,17 @@ language sql stable security definer set search_path = '' as $$
     target = auth.uid()
     or exists (select 1 from public.friendships f where (f.requester = auth.uid() and f.addressee = target) or (f.requester = target and f.addressee = auth.uid()))
     or exists (select 1 from public.reading_group_members mine join public.reading_group_members theirs using (group_id)
+               where mine.user_id = auth.uid() and theirs.user_id = target)
+    or exists (select 1 from public.project_members mine join public.project_members theirs using (project_id)
                where mine.user_id = auth.uid() and theirs.user_id = target));
+$$;
+create or replace function public.is_project_member(target uuid) returns boolean
+language sql stable security definer set search_path = '' as $$
+  select exists (select 1 from public.project_members m where m.project_id = target and m.user_id = auth.uid());
+$$;
+create or replace function public.is_project_owner(target uuid) returns boolean
+language sql stable security definer set search_path = '' as $$
+  select exists (select 1 from public.shared_projects p where p.id = target and p.owner_id = auth.uid());
 $$;
 -- A free user ID built from the email name plus 4 digits, e.g. ada_4821.
 create or replace function public.new_handle(seed text) returns text
@@ -191,6 +220,25 @@ begin
   if not found then raise exception 'That friend request is no longer pending.'; end if;
 end $$;
 
+-- Unfriends someone, or withdraws/declines a waiting request. Refused while the two of you share a group.
+create or replace function public.remove_friend(other uuid) returns void
+language plpgsql security definer set search_path = '' as $$
+declare me uuid := auth.uid(); together text;
+begin
+  if me is null then raise exception 'Sign in first.'; end if;
+  if exists (select 1 from public.friendships where status = 'accepted' and ((requester = me and addressee = other) or (requester = other and addressee = me))) then
+    select g.name into together from public.reading_groups g
+      join public.reading_group_members a on a.group_id = g.id and a.user_id = me
+      join public.reading_group_members b on b.group_id = g.id and b.user_id = other
+      order by g.created_at limit 1;
+    if together is not null then
+      raise exception 'You can''t unfriend this person while you are both in the group "%". Leave that group, or remove them from it, first.', together;
+    end if;
+  end if;
+  delete from public.friendships where (requester = me and addressee = other) or (requester = other and addressee = me);
+  if not found then raise exception 'You are not connected with this person.'; end if;
+end $$;
+
 create or replace function public.create_reading_group(group_name text) returns uuid
 language plpgsql security definer set search_path = '' as $$
 declare me uuid := auth.uid(); created uuid;
@@ -246,6 +294,37 @@ begin
   return tile;
 end $$;
 
+-- Turns a project into a shared one owned by the caller.
+create or replace function public.create_shared_project(project jsonb) returns uuid
+language plpgsql security definer set search_path = '' as $$
+declare created uuid;
+begin
+  if auth.uid() is null then raise exception 'Sign in to share a project.'; end if;
+  insert into public.shared_projects (owner_id, data, updated_by) values (auth.uid(), project, auth.uid()) returning id into created;
+  insert into public.project_members (project_id, user_id) values (created, auth.uid());
+  return created;
+end $$;
+
+-- Saves only if nobody saved since the caller loaded `expected`; returns the new version, or null on a clash
+-- (the app then reloads, re-applies its change, and tries again).
+create or replace function public.save_shared_project(target uuid, project jsonb, expected integer) returns integer
+language plpgsql security definer set search_path = '' as $$
+declare saved integer;
+begin
+  if not public.is_project_member(target) then raise exception 'You are not a member of this project.'; end if;
+  update public.shared_projects set data = project, version = version + 1, updated_at = now(), updated_by = auth.uid()
+    where id = target and version = expected returning version into saved;
+  return saved;
+end $$;
+
+create or replace function public.add_project_member(target uuid, friend uuid) returns void
+language plpgsql security definer set search_path = '' as $$
+begin
+  if not public.is_project_owner(target) then raise exception 'Only the project owner can add people.'; end if;
+  if not public.are_friends(friend) then raise exception 'You can only add people who accepted your friend request.'; end if;
+  insert into public.project_members (project_id, user_id) values (target, friend) on conflict do nothing;
+end $$;
+
 -- Leaving or being removed from a group takes your shared papers out of it.
 create or replace function public.drop_member_shares() returns trigger
 language plpgsql security definer set search_path = '' as $$
@@ -267,13 +346,19 @@ end $$;
 alter table public.profiles alter column handle set not null;
 
 alter table public.profiles enable row level security;
+alter table public.shared_projects enable row level security;
+alter table public.project_members enable row level security;
+revoke all on public.shared_projects, public.project_members from anon, authenticated;
+grant select on public.shared_projects, public.project_members to authenticated;
+grant delete on public.shared_projects, public.project_members to authenticated;
 alter table public.friendships enable row level security;
 alter table public.reading_groups enable row level security;
 alter table public.reading_group_members enable row level security;
 alter table public.group_shares enable row level security;
 revoke all on public.profiles, public.friendships, public.reading_groups, public.reading_group_members, public.group_shares from anon, authenticated;
 grant select on public.profiles, public.friendships, public.reading_groups, public.reading_group_members, public.group_shares to authenticated;
-grant delete on public.friendships, public.reading_groups, public.reading_group_members, public.group_shares to authenticated;
+revoke delete on public.friendships from authenticated;
+grant delete on public.reading_groups, public.reading_group_members, public.group_shares to authenticated;
 grant update (name) on public.reading_groups to authenticated;
 
 drop policy if exists "See related profiles" on public.profiles;
@@ -282,7 +367,7 @@ create policy "See related profiles" on public.profiles for select to authentica
 drop policy if exists "See own friendships" on public.friendships;
 drop policy if exists "Remove own friendships" on public.friendships;
 create policy "See own friendships" on public.friendships for select to authenticated using ((select auth.uid()) in (requester, addressee));
-create policy "Remove own friendships" on public.friendships for delete to authenticated using ((select auth.uid()) in (requester, addressee));
+-- Removing goes through remove_friend(), which refuses while you share a group.
 
 drop policy if exists "Members see group" on public.reading_groups;
 drop policy if exists "Owner renames group" on public.reading_groups;
@@ -316,3 +401,18 @@ revoke all on function public.is_group_member(uuid), public.is_group_owner(uuid)
 grant execute on function public.is_group_member(uuid), public.is_group_owner(uuid), public.is_group_admin(uuid), public.set_member_role(uuid, uuid, text), public.are_friends(uuid), public.can_see_profile(uuid),
   public.sync_profile(), public.set_handle(text), public.request_friend(text), public.respond_friend(uuid, boolean),
   public.create_reading_group(text), public.add_group_member(uuid, uuid), public.share_paper(uuid, text, text[], jsonb) to authenticated;
+
+drop policy if exists "Members see project" on public.shared_projects;
+drop policy if exists "Owner deletes project" on public.shared_projects;
+create policy "Members see project" on public.shared_projects for select to authenticated using (public.is_project_member(id));
+create policy "Owner deletes project" on public.shared_projects for delete to authenticated using ((select auth.uid()) = owner_id);
+drop policy if exists "Members see project members" on public.project_members;
+drop policy if exists "Leave or remove project members" on public.project_members;
+create policy "Members see project members" on public.project_members for select to authenticated using (public.is_project_member(project_id));
+-- Members may leave; the owner removes others (and deletes the project instead of leaving).
+create policy "Leave or remove project members" on public.project_members for delete to authenticated using (
+  case when public.is_project_owner(project_id) then user_id <> (select auth.uid()) else user_id = (select auth.uid()) end);
+revoke all on function public.is_project_member(uuid), public.is_project_owner(uuid), public.create_shared_project(jsonb),
+  public.save_shared_project(uuid, jsonb, integer), public.add_project_member(uuid, uuid), public.remove_friend(uuid) from public, anon, authenticated;
+grant execute on function public.is_project_member(uuid), public.is_project_owner(uuid), public.create_shared_project(jsonb),
+  public.save_shared_project(uuid, jsonb, integer), public.add_project_member(uuid, uuid), public.remove_friend(uuid) to authenticated;
