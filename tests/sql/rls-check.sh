@@ -8,10 +8,11 @@ cleanup() { pg_ctl -D "$DIR/pg" -m immediate stop >/dev/null 2>&1 || true; rm -r
 initdb -D "$DIR/pg" -U postgres -A trust >/dev/null
 pg_ctl -D "$DIR/pg" -o "-p $PORT -k '' -c listen_addresses=127.0.0.1" -l "$DIR/log" -w start >/dev/null
 P() { psql -h 127.0.0.1 -p "$PORT" -U postgres -v ON_ERROR_STOP=1 -q "$@"; }
-A=aaaaaaaa-0000-0000-0000-000000000001; B=bbbbbbbb-0000-0000-0000-000000000002
+A=aaaaaaaa-0000-0000-0000-000000000001; B=bbbbbbbb-0000-0000-0000-000000000002; C=cccccccc-0000-0000-0000-000000000003
+U() { printf '00000000-0000-4000-8000-%012d' "$1"; }
 P <<SQL
 create role anon nologin; create role authenticated nologin;
-create schema auth; create table auth.users(id uuid primary key);
+create schema auth; create table auth.users(id uuid primary key, email text, raw_user_meta_data jsonb not null default '{}');
 create function auth.uid() returns uuid language sql stable as \$\$ select nullif(current_setting('request.jwt.claim.sub', true),'')::uuid \$\$;
 grant usage on schema auth to anon, authenticated; grant execute on function auth.uid() to anon, authenticated;
 create schema storage; create table storage.buckets(id text primary key,name text,public bool,file_size_limit bigint,allowed_mime_types text[]);
@@ -20,17 +21,20 @@ create function storage.foldername(name text) returns text[] language sql as \$\
 grant usage on schema public to anon, authenticated;
 -- Like Supabase: new public tables are granted to anon/authenticated, so RLS must do the work.
 alter default privileges in schema public grant all on tables to anon, authenticated;
-insert into auth.users values ('$A'),('$B');
+alter default privileges in schema public grant execute on functions to anon, authenticated;
+insert into auth.users(id,email,raw_user_meta_data) values ('$A','a@example.test','{"full_name":"Ada A","avatar_url":"https://img.example/a.png"}'),('$B','b@example.test','{}'),('$C','c@example.test','{}');
+$(for i in $(seq 3 12); do echo "insert into auth.users(id,email) values ('$(U $i)','u$i@example.test');"; done)
 SQL
 P -f "$ROOT/supabase/schema.sql" >/dev/null 2>&1
 P -f "$ROOT/supabase/ratings.sql" >/dev/null 2>&1; P -f "$ROOT/supabase/ratings.sql" >/dev/null 2>&1  # must be re-runnable
+PGOPTIONS="-c client_min_messages=warning" P -f "$ROOT/supabase/groups.sql" >/dev/null; PGOPTIONS="-c client_min_messages=warning" P -f "$ROOT/supabase/groups.sql" >/dev/null  # must load cleanly, twice
 fails=0
 check() { # role uid expectation(ok|error|<value>) description sql
   local out; out=$(psql -h 127.0.0.1 -p "$PORT" -U postgres -tAq -c "set role $1; select set_config('request.jwt.claim.sub','$2',false); $5" 2>&1 || true)
   if grep -q '^ERROR' <<<"$out"; then out=$(grep '^ERROR' <<<"$out" | head -1); else out=$(tail -1 <<<"$out"); fi
   local ok=0
   case "$3" in error) [[ "$out" == ERROR* ]] && ok=1;; ok) [[ "$out" != ERROR* ]] && ok=1;; *) [[ "$out" == "$3" ]] && ok=1;; esac
-  if [[ $ok == 1 ]]; then echo "ok    $4"; else echo "FAIL  $4  (got: $out)"; fails=$((fails+1)); fi; }
+  if [[ $ok == 1 ]]; then echo "ok    $4${out:+$([[ "$out" == ERROR* ]] && echo "  ($out)")}"; else echo "FAIL  $4  (got: $out)"; fails=$((fails+1)); fi; }
 K="doi:10.1145/example"
 check authenticated $A ok    "A rates a paper 5 stars for Memory"      "insert into public.paper_ratings(user_id,paper_key,category,stars) values ('$A','$K','Memory',5);"
 check authenticated $B ok    "B rates the same paper 2 stars (memory)" "insert into public.paper_ratings(user_id,paper_key,category,stars) values ('$B','$K','memory',2);"
@@ -48,4 +52,53 @@ check anon ""          "2.0|1" "average updates after removal"         "select a
 check anon ""          error "logged-out visitors cannot read private libraries" "select count(*) from public.libraries;"
 check authenticated $A ok    "A saves a private library"               "insert into public.libraries(user_id,data) values ('$A','{\"papers\":[],\"goals\":[]}');"
 check authenticated $B 0     "B cannot read A's private library"       "select count(*) from public.libraries;"
+# Friends, groups, and shared papers (supabase/groups.sql).
+check authenticated $A ok    "A creates a profile from the sign-in provider" "select public.sync_profile();"
+check authenticated $A "Ada A" "the profile name comes from the provider, not the client" "select display_name from public.profiles where id='$A';"
+check anon ""          error "logged-out visitors cannot read profiles"  "select count(*) from public.profiles;"
+check authenticated $C 1     "C sees only own profile while unconnected" "select count(*) from public.profiles;"
+check authenticated $A error "unknown emails are reported"               "select public.request_friend('nobody@example.test');"
+check authenticated $A error "clients cannot rewrite anyone's profile"  "select public.ensure_profile('$B');"
+check authenticated $A error "you cannot befriend yourself"              "select public.request_friend('A@example.test');"
+check authenticated $A pending "A sends B a friend request by email"     "select public.request_friend('B@Example.test');"
+check authenticated $A error "clients cannot write friendships directly" "insert into public.friendships(requester,addressee,status) values ('$A','$C','accepted');"
+check authenticated $B 2     "B sees A's profile after the request"      "select count(*) from public.profiles;"
+G=$(psql -h 127.0.0.1 -p "$PORT" -U postgres -tAq -c "set role authenticated; select set_config('request.jwt.claim.sub','$A',false); select public.create_reading_group('Memory club');" | tail -1)
+check authenticated $A error "A cannot add B before B accepts"           "select public.add_group_member('$G','$B');"
+check authenticated $A error "the requester cannot accept for B"         "select public.respond_friend('$B',true);"
+check authenticated $B ok    "B accepts the request"                     "select public.respond_friend('$A',true);"
+check authenticated $B error "only the owner adds members"               "select public.add_group_member('$G','$C');"
+check authenticated $A ok    "A adds friend B to the group"              "select public.add_group_member('$G','$B');"
+check authenticated $A error "A cannot add C, who is not a friend"       "select public.add_group_member('$G','$C');"
+check authenticated $C f     "C cannot ask whether A and B are friends" "select public.are_friends('$B');"
+check authenticated $B 1     "B sees the group"                          "select count(*) from public.reading_groups;"
+check authenticated $C 0     "non-member C cannot see the group"         "select count(*) from public.reading_groups;"
+check authenticated $A ok    "A shares a paper (DOI + title keys)"       "select public.share_paper('$G','p1',array['doi:10.1/x','title:efficient memory systems'],'{\"title\":\"Efficient Memory Systems\"}');"
+check authenticated $B ok    "B shares the same paper by title only"     "select public.share_paper('$G','bp',array['title:efficient memory systems'],'{\"title\":\"Efficient memory systems\"}');"
+check authenticated $B "1|2" "mismatched keys land on one tile"          "select count(distinct tile_id)||'|'||count(*) from public.group_shares;"
+check authenticated $A ok    "A re-shares after editing"                 "select public.share_paper('$G','p1',array['doi:10.1/x','title:efficient memory systems'],'{\"title\":\"Edited\"}');"
+check authenticated $A "1|2" "a re-share replaces, never duplicates"     "select count(distinct tile_id)||'|'||count(*) from public.group_shares;"
+check authenticated $C 0     "non-member C cannot read shares"           "select count(*) from public.group_shares;"
+check authenticated $C error "non-member C cannot share into the group"  "select public.share_paper('$G','c1',array['title:efficient memory systems'],'{}');"
+check authenticated $A error "clients cannot insert shares directly"     "insert into public.group_shares(group_id,user_id,tile_id,paper_id,paper_keys,paper) values ('$G','$A',gen_random_uuid(),'z',array['title:zzzzzz'],'{}');"
+check authenticated $B 0     "B cannot unshare A's paper"                "with d as (delete from public.group_shares where user_id='$A' returning 1) select count(*) from d;"
+check authenticated $B 0     "B cannot remove the owner"                 "with d as (delete from public.reading_group_members where user_id='$A' returning 1) select count(*) from d;"
+check authenticated $A 0     "the owner cannot leave (deletes instead)"  "with d as (delete from public.reading_group_members where user_id='$A' returning 1) select count(*) from d;"
+check authenticated $B 0     "B cannot delete A's group"                 "with d as (delete from public.reading_groups returning 1) select count(*) from d;"
+# Eight more friends join and share the same paper: 10 sharers in total.
+for i in $(seq 3 10); do P -c "insert into public.friendships values ('$A','$(U $i)','accepted');"
+  check authenticated $A ok "A adds friend u$i" "select public.add_group_member('$G','$(U $i)');" >/dev/null
+  check authenticated "$(U $i)" ok "u$i shares the paper" "select public.share_paper('$G','x$i',array['doi:10.1/x'],'{}');"; done
+check authenticated $A 10    "the tile now has 10 sharers"               "select count(distinct user_id) from public.group_shares;"
+check authenticated $A ok    "an existing sharer can still re-share"     "select public.share_paper('$G','p1',array['doi:10.1/x'],'{\"title\":\"Again\"}');"
+P -c "insert into public.friendships values ('$A','$(U 11)','accepted');"
+check authenticated $A ok    "A adds friend u11"                         "select public.add_group_member('$G','$(U 11)');"
+check authenticated "$(U 11)" error "an 11th person cannot share the same paper" "select public.share_paper('$G','y',array['title:efficient memory systems'],'{}');"
+check authenticated "$(U 11)" ok "u11 can still share a different paper" "select public.share_paper('$G','y2',array['title:another paper entirely'],'{}');"
+check authenticated $B 1     "B unshares own paper"                      "with d as (delete from public.group_shares where user_id='$B' returning 1) select count(*) from d;"
+check authenticated "$(U 3)" 1 "u3 leaves the group"                     "with d as (delete from public.reading_group_members where user_id='$(U 3)' returning 1) select count(*) from d;"
+check authenticated $A 0     "leaving removes u3's shares"               "select count(*) from public.group_shares where user_id='$(U 3)';"
+check authenticated $A 1     "the owner deletes the group"               "with d as (delete from public.reading_groups returning 1) select count(*) from d;"
+check authenticated $B 0     "deleting the group removes every share"    "set role postgres; select count(*) from public.group_shares;"
+check anon ""          error "logged-out visitors cannot call the share RPC" "select public.share_paper('$G','p',array['title:abcdefgh'],'{}');"
 echo; [[ $fails == 0 ]] && echo "All RLS checks passed." || { echo "$fails RLS check(s) failed."; exit 1; }

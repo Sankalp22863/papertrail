@@ -1,0 +1,79 @@
+// Pure helpers for friends and reading groups (no network), shared by the app and tests.
+import {paperKeys} from './ratings-core.js';
+
+/** The most people who can share one paper in one group (also enforced in supabase/groups.sql). */
+export const MAX_SHARERS = 10;
+
+// Only these summary fields leave the private library. Notes, ratings, and PDFs never do.
+const LIMITS = {title: 300, authors: 500, year: 10, venue: 120, url: 500, status: 20, takeaway: 1000, methods: 1500, findings: 1500, limitations: 1500, nextSteps: 1500, abstract: 2500};
+export const SHARED_FIELDS = Object.keys(LIMITS);
+
+/** What a group sees of a library paper. */
+export function shareSnapshot(paper = {}) {
+  const out = {};
+  for (const [key, max] of Object.entries(LIMITS)) out[key] = String(paper[key] ?? '').trim().slice(0, max);
+  out.topics = (paper.groups || []).map(g => String(g).trim().slice(0, 60)).filter(Boolean).slice(0, 12);
+  return out;
+}
+/** Identifiers used to recognize the same paper across people's libraries. */
+export const shareKeys = paper => paperKeys(paper).slice(0, 3);
+
+/** Whether a stored snapshot still matches the library paper (key order is ignored). */
+export function sameSnapshot(stored = {}, paper) {
+  const fresh = shareSnapshot(paper);
+  return SHARED_FIELDS.every(k => (stored?.[k] ?? '') === fresh[k]) && JSON.stringify(stored?.topics || []) === JSON.stringify(fresh.topics);
+}
+/** Which of my shares to refresh or remove after the library changed. */
+export function shareChanges(rows, papers) {
+  const byId = new Map(papers.map(p => [String(p.id), p]));
+  const remove = [], update = [];
+  for (const row of rows) {
+    const paper = byId.get(row.paper_id);
+    if (!paper || !shareKeys(paper).length) remove.push(row);
+    else if (!sameSnapshot(row.paper, paper) || JSON.stringify([...row.paper_keys].sort()) !== JSON.stringify([...shareKeys(paper)].sort())) update.push({row, paper});
+  }
+  return {remove, update};
+}
+/** One tile per shared paper, newest activity first; each tile lists up to 10 versions, mine first. */
+export function buildTiles(rows, me) {
+  const tiles = new Map();
+  for (const row of rows) (tiles.get(row.tile_id) || tiles.set(row.tile_id, []).get(row.tile_id)).push(row);
+  return [...tiles.entries()].map(([id, versions]) => {
+    versions.sort((a, b) => (b.user_id === me) - (a.user_id === me) || String(a.shared_at).localeCompare(String(b.shared_at)));
+    const latest = versions.reduce((m, v) => String(v.shared_at) > m ? String(v.shared_at) : m, '');
+    return {id, versions: versions.slice(0, MAX_SHARERS), latest};
+  }).sort((a, b) => b.latest.localeCompare(a.latest));
+}
+/** Whether a library already holds a paper matching any of these keys. */
+export function inLibrary(keys, papers) {
+  const wanted = new Set(keys);
+  return papers.some(p => paperKeys(p).some(k => wanted.has(k)));
+}
+/** Friends, incoming requests, and sent requests, from the viewer's side. */
+export function friendLists(friendships, me) {
+  const out = {friends: [], incoming: [], outgoing: []};
+  for (const f of friendships) {
+    const other = f.requester === me ? f.addressee : f.requester;
+    if (f.status === 'accepted') out.friends.push(other);
+    else (f.requester === me ? out.outgoing : out.incoming).push(other);
+  }
+  return out;
+}
+export function displayName(profile) {
+  if (!profile) return 'Unknown reader';
+  return profile.display_name?.trim() || profile.email?.split('@')[0] || 'Reader';
+}
+export function initials(profile) {
+  const words = displayName(profile).split(/[\s._-]+/).filter(Boolean);
+  return ((words[0]?.[0] || '?') + (words.length > 1 ? words.at(-1)[0] : '')).toUpperCase();
+}
+const AVATAR_COLORS = ['purple', 'blue', 'orange', 'green', 'pink', 'teal'];
+export function avatarColor(id = '') {
+  let h = 0;
+  for (const ch of String(id)) h = (h * 31 + ch.charCodeAt(0)) >>> 0;
+  return AVATAR_COLORS[h % AVATAR_COLORS.length];
+}
+/** Only https photo URLs are shown. */
+export function avatarUrl(profile) {
+  try { const url = new URL(profile?.avatar_url || ''); return url.protocol === 'https:' ? url.href : ''; } catch { return ''; }
+}

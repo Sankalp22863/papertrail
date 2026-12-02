@@ -29,6 +29,7 @@ npm run preview
 - Related papers from the library, plus on-demand Crossref topic search and a flow to add results to the reading list.
 - Monthly reading goals, optional topic focus, completion tracking, and library-based planning suggestions.
 - Sign in with Google (via Supabase) and logout when configured; no separate password. Cloud libraries start empty and stay separate from the local example workspace.
+- **Groups** (requires sign-in): add friends by email (they accept your request), create reading groups with friends, and share papers from your library into them. Each shared paper is a tile; every person who shared it appears as a round avatar you can click to read their version, and the avatars scroll sideways. At most **10 people can share the same paper in a group**; a group can hold any number of papers. Only the title, links, status, takeaway, abstract, topics, and summary sections are shared, and later edits update the shared copy. Reading notes, star ratings, and PDFs never leave your private library.
 - Export metadata, notes, and goals as JSON. PDF bytes are not included; retain original PDFs separately. JSON restore is not currently implemented.
 - Assistant guidance in [agent.md](agent.md). This is an instruction file, not a running scheduled agent.
 
@@ -39,6 +40,7 @@ The current takeaway helper copies the first two sentences of your notes. It is 
 GitHub Pages serves static files; it cannot itself run authentication or store uploaded private PDFs. This app uses Supabase for those services.
 
 1. Create a Supabase project and run [supabase/schema.sql](supabase/schema.sql) once in its SQL editor. It creates a per-user library table, row-level access policies, and a private `papers` storage bucket limited to PDFs up to 25 MB.
+   Then run [supabase/ratings.sql](supabase/ratings.sql) and [supabase/groups.sql](supabase/groups.sql) the same way (both are safe to re-run). `groups.sql` adds friends, reading groups, and shared papers; its rules (friends first, members-only access, the 10-person limit per paper) are enforced by the database, not just the app.
 2. Enable Google sign-in:
    - In [Google Cloud Console](https://console.cloud.google.com/apis/credentials), configure the OAuth consent screen, then create an **OAuth client ID** of type *Web application*. Under **Authorized redirect URIs** add `https://<your-project-ref>.supabase.co/auth/v1/callback` (shown on Supabase's Google provider page).
    - In Supabase → **Authentication → Providers → Google**, turn it on and paste the client ID and client secret.
@@ -75,13 +77,13 @@ Notability documents PDF backups to Box, Dropbox, Google Drive, OneDrive, and We
 
 ## Tests
 
-`npm test` exercises PDF metadata inference, preservation of user edits, group evidence, cold-start behavior, self-exclusion, paper connections, monthly goal counting, safe links, and excerpt behavior. `npm run test:e2e` checks PDF autofill and fallback behavior, manual overrides, saved abstracts, the local UI, uploads/persistence, reading goals, and responsive layout using Playwright. Install its Chromium browser with `npx playwright install chromium`, or set `PLAYWRIGHT_CHROME_PATH` to a local Chrome executable. The production build is served for browser tests.
+`npm test` exercises PDF metadata inference, preservation of user edits, group evidence, cold-start behavior, self-exclusion, paper connections, monthly goal counting, safe links, and excerpt behavior. `npm run test:rls` checks the Supabase row-level security rules (including friends, groups, and the 10-person share limit) against a throwaway local Postgres. `npm run test:e2e` checks PDF autofill and fallback behavior, manual overrides, saved abstracts, the local UI, uploads/persistence, reading goals, and responsive layout using Playwright. Install its Chromium browser with `npx playwright install chromium`, or set `PLAYWRIGHT_CHROME_PATH` to a local Chrome executable. The production build is served for browser tests.
 
 The session-focus regression uses an isolated mocked Supabase account, so it is skipped in the default local-mode suite. To run it (with `PLAYWRIGHT_CHROME_PATH` set if using installed Chrome):
 
 ```sh
 VITE_SUPABASE_URL=https://papertrail-auth-test.supabase.co VITE_SUPABASE_ANON_KEY=sb_publishable_test npm run build
-AUTH_REGRESSION=1 npm run test:e2e -- tests/browser/auth-focus.spec.js
+AUTH_REGRESSION=1 npm run test:e2e -- tests/browser/auth-focus.spec.js tests/browser/google-sso.spec.js tests/browser/groups.spec.js
 npm run build
 ```
 

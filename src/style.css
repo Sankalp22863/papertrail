@@ -559,3 +559,59 @@ input[type=file]::file-selector-button { font: inherit; background: var(--panel-
 .expand-field { margin-bottom: 16px; font-size: 12px; color: var(--dim) }
 .expand-field .label-line label { margin: 0 }
 .expand-field textarea { display: block; margin-top: 6px }
+
+/* Groups: friends, reading groups, shared paper tiles */
+.groups-layout { display: grid; grid-template-columns: 280px minmax(0, 1fr); gap: 20px; align-items: start }
+.groups-main { display: flex; flex-direction: column; gap: 14px; min-width: 0 }
+.groups-empty p { max-width: 460px; margin: 0 auto 16px }
+.small { font-size: 11px }
+.inline-form { display: flex; gap: 8px }
+.inline-form input { flex: 1; min-width: 0 }
+.friends-panel .inline-form { margin-bottom: 6px }
+.friends-panel .tiles-label { margin-top: 16px }
+.people { list-style: none; margin: 8px 0 0; padding: 0; display: flex; flex-direction: column; gap: 8px }
+.people li { display: flex; align-items: center; gap: 10px; min-width: 0 }
+.people li > span:not(.person) { flex: 1; min-width: 0; display: flex; flex-direction: column }
+.people strong { font-size: 12px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap }
+.people small { font-size: 11px; color: var(--faint); overflow: hidden; text-overflow: ellipsis; white-space: nowrap }
+/* Round avatars (the sidebar's .avatar is square on purpose) */
+.person { flex: none; border-radius: 50%; display: inline-grid; place-items: center; overflow: hidden; font-weight: 700; border: 1px solid currentColor; line-height: 1 }
+.person img { width: 100%; height: 100%; object-fit: cover; display: block }
+.group-tabs { display: flex; flex-wrap: wrap; gap: 8px; align-items: center }
+.group-tabs > button { font-size: 12px; gap: 7px; padding: 6px 11px; color: var(--dim) }
+.group-tabs > button small { color: var(--faint) }
+.group-tabs > button.chosen { color: var(--accent); border-color: var(--accent); background: var(--accent-dim) }
+.group-tabs .new-group { margin-left: auto }
+.group-tabs .new-group input { width: 180px }
+.group-tabs .new-group button { font-size: 12px; gap: 6px; white-space: nowrap }
+.group-head { display: grid; gap: 12px }
+.group-head h2 { margin: 4px 0 0; font-size: 18px }
+.member-row { list-style: none; margin: 0; padding: 0; display: flex; flex-wrap: wrap; gap: 6px }
+.member-chip { display: inline-flex; align-items: center; gap: 6px; font-size: 12px; padding: 3px 8px 3px 3px; border: 1px solid var(--border-strong); border-radius: 999px }
+.member-chip > svg { color: var(--amber) }
+.group-actions { display: flex; flex-wrap: wrap; gap: 10px; align-items: center; justify-content: space-between }
+.group-actions button { font-size: 12px; gap: 6px }
+.add-member { display: flex; align-items: center; gap: 8px; font-size: 12px; color: var(--dim) }
+.shared-tile { cursor: default; min-height: 0; padding-bottom: 14px }
+.shared-tile:hover { border-color: var(--border-strong) }
+.sharer-head { display: flex; align-items: center; gap: 10px; margin-bottom: 12px }
+/* Up to 10 circles; scrolls sideways when they don't fit */
+.sharer-strip { display: flex; gap: 6px; overflow-x: auto; overscroll-behavior-x: contain; scroll-snap-type: x proximity; padding: 3px; flex: 1; min-width: 0; scrollbar-width: thin; scrollbar-color: var(--border-strong) transparent }
+.sharer { flex: none; padding: 0; border: 0; border-radius: 50%; background: transparent; scroll-snap-align: start; opacity: .55; transition: opacity .15s, box-shadow .15s }
+.sharer:hover { background: transparent; opacity: .9 }
+.sharer.active { opacity: 1; box-shadow: 0 0 0 2px var(--bg), 0 0 0 3px var(--accent) }
+.sharer-count { font-size: 11px; color: var(--faint); white-space: nowrap }
+.shared-by { font-size: 11px; color: var(--accent); margin: 0 0 8px }
+.shared-takeaway { font-size: 12px; line-height: 1.7; color: var(--dim); margin: 0 0 14px; display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden }
+.shared-actions { margin-top: auto; display: flex; flex-wrap: wrap; gap: 8px; align-items: center; border-top: 1px dashed var(--border-strong); padding-top: 12px }
+.shared-actions button { font-size: 12px; padding: 5px 10px; gap: 5px }
+.in-library { display: inline-flex; align-items: center; gap: 5px; font-size: 11px; color: var(--accent) }
+.version-by { display: flex; align-items: center; gap: 10px; margin-bottom: 14px }
+.version-by span { display: flex; flex-direction: column }
+.version-by small { color: var(--faint); font-size: 11px }
+.share-list { list-style: none; padding: 0; margin: 14px 0; display: flex; flex-direction: column; gap: 8px }
+.share-list li { display: flex; justify-content: space-between; align-items: center; gap: 12px; padding: 10px 12px; border: 1px solid var(--border); background: var(--panel-2) }
+.share-list li span { display: flex; flex-direction: column; min-width: 0 }
+.share-list small { font-size: 11px; color: var(--faint) }
+.share-list button { font-size: 12px; gap: 6px; white-space: nowrap }
+@media (max-width: 1000px) { .groups-layout { grid-template-columns: 1fr } .group-tabs .new-group { margin-left: 0; width: 100% } .group-tabs .new-group input { width: auto } }
