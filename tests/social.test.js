@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {shareSnapshot, shareKeys, sameSnapshot, shareChanges, buildTiles, inLibrary, friendLists, displayName, initials, avatarUrl, MAX_SHARERS} from '../src/social-core.js';
+import {memberActions, roleLabel, cleanHandle, handleProblem, shareSnapshot, shareKeys, sameSnapshot, shareChanges, buildTiles, inLibrary, friendLists, displayName, initials, avatarUrl, MAX_SHARERS} from '../src/social-core.js';
 
 const paper = {id: 'p1', title: 'Efficient Memory Systems for Training', url: 'https://doi.org/10.1145/x', status: 'Read', takeaway: 'Short.', groups: ['Memory'],
   notes: 'private notes', ratings: {Memory: 5}, file: {id: 'user-id/file.pdf'}, abstract: 'a'.repeat(5000)};
@@ -51,4 +51,23 @@ test('library matching, friend lists, and avatar helpers', () => {
   assert.equal(initials({display_name: 'Ada Lovelace'}), 'AL');
   assert.equal(avatarUrl({avatar_url: 'javascript:alert(1)'}), '');
   assert.equal(avatarUrl({avatar_url: 'https://lh3.googleusercontent.com/a/x'}), 'https://lh3.googleusercontent.com/a/x');
+});
+test('user IDs: @, spaces, and capitals are ignored; format is checked', () => {
+  assert.equal(cleanHandle('  @Ada_L '), 'ada_l');
+  assert.equal(handleProblem('@Ada_L'), '');
+  assert.match(handleProblem('ab'), /3-20/);
+  assert.match(handleProblem('has space'), /3-20/);
+  assert.match(handleProblem('a'.repeat(21)), /3-20/);
+  assert.equal(displayName({handle: 'ada_4821', email: 'x@y.z'}), 'ada_4821');
+});
+test('group roles: admins manage members, only the owner manages admins', () => {
+  const roles = {own: 'admin', adm: 'admin', mem: 'member'};
+  const may = (me, target) => memberActions({me, ownerId: 'own', roles, target});
+  assert.deepEqual(may('own', 'adm'), {remove: true, promote: false, demote: true});
+  assert.deepEqual(may('own', 'mem'), {remove: true, promote: true, demote: false});
+  assert.deepEqual(may('adm', 'mem'), {remove: true, promote: true, demote: false});
+  assert.deepEqual(may('adm', 'own'), {remove: false, promote: false, demote: false});
+  assert.deepEqual(may('adm', 'adm'), {remove: false, promote: false, demote: false});
+  assert.deepEqual(may('mem', 'adm'), {remove: false, promote: false, demote: false});
+  assert.deepEqual([roleLabel('own', 'own', roles), roleLabel('adm', 'own', roles), roleLabel('mem', 'own', roles)], ['owner', 'admin', 'member']);
 });

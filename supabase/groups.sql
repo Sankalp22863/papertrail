@@ -6,7 +6,10 @@
 --  * Only members see a group, its members, and what was shared into it.
 --  * Shared papers are snapshots of summary fields; private libraries, notes, and PDFs stay private.
 --  * At most 10 people can share the same paper (one tile) in a group.
---  * Only the group owner adds or removes people. Leaving or being removed deletes your shares there.
+--  * Group roles: admins add friends, remove members, promote members, and take down shared papers;
+--    members share and leave. The owner (creator) is always an admin and alone can remove or demote
+--    admins and delete the group. Leaving or being removed deletes your shares there.
+--  * Every account gets a unique user ID (e.g. ada_4821) that friends can use instead of an email.
 
 create table if not exists public.profiles (
   id uuid primary key references auth.users(id) on delete cascade,
@@ -16,6 +19,11 @@ create table if not exists public.profiles (
   updated_at timestamptz not null default now()
 );
 create index if not exists profiles_email on public.profiles (lower(email));
+-- Public user ID for friend requests: 3-20 lowercase letters, digits, or underscores.
+alter table public.profiles add column if not exists handle text;
+alter table public.profiles drop constraint if exists profiles_handle_format;
+alter table public.profiles add constraint profiles_handle_format check (handle ~ '^[a-z0-9_]{3,20}$');
+create unique index if not exists profiles_handle on public.profiles (handle);
 
 create table if not exists public.friendships (
   requester uuid not null references auth.users(id) on delete cascade,
@@ -41,6 +49,12 @@ create table if not exists public.reading_group_members (
   primary key (group_id, user_id)
 );
 create index if not exists reading_group_members_user on public.reading_group_members (user_id);
+alter table public.reading_group_members add column if not exists role text not null default 'member';
+alter table public.reading_group_members drop constraint if exists reading_group_members_role;
+alter table public.reading_group_members add constraint reading_group_members_role check (role in ('admin', 'member'));
+-- Owners of groups created before roles existed become admins.
+update public.reading_group_members m set role = 'admin' from public.reading_groups g
+  where g.id = m.group_id and g.owner_id = m.user_id and m.role <> 'admin';
 
 create table if not exists public.group_shares (
   group_id uuid not null references public.reading_groups(id) on delete cascade,
@@ -65,6 +79,10 @@ language sql stable security definer set search_path = '' as $$
 $$;
 -- Only answers about the caller's own friendships.
 drop function if exists public.are_friends(uuid);
+create or replace function public.is_group_admin(target uuid) returns boolean
+language sql stable security definer set search_path = '' as $$
+  select exists (select 1 from public.reading_group_members m where m.group_id = target and m.user_id = auth.uid() and m.role = 'admin');
+$$;
 create or replace function public.are_friends(other uuid) returns boolean
 language sql stable security definer set search_path = '' as $$
   select exists (select 1 from public.friendships f where f.status = 'accepted'
@@ -79,16 +97,53 @@ language sql stable security definer set search_path = '' as $$
     or exists (select 1 from public.reading_group_members mine join public.reading_group_members theirs using (group_id)
                where mine.user_id = auth.uid() and theirs.user_id = target));
 $$;
+-- A free user ID built from the email name plus 4 digits, e.g. ada_4821.
+create or replace function public.new_handle(seed text) returns text
+language plpgsql volatile security definer set search_path = '' as $$
+declare base text; candidate text;
+begin
+  base := left(regexp_replace(lower(coalesce(seed, '')), '[^a-z0-9_]', '', 'g'), 14);
+  if char_length(base) < 3 then base := 'reader'; end if;
+  for tries in 1..200 loop
+    candidate := base || '_' || case when tries <= 20 then lpad(floor(random() * 10000)::int::text, 4, '0') else substr(md5(random()::text), 1, 5) end;
+    if not exists (select 1 from public.profiles where handle = candidate) then return candidate; end if;
+  end loop;
+  raise exception 'Could not pick a free user ID. Please try again.';
+end $$;
 -- Copies name, email, and photo from the sign-in provider; clients cannot set their own email.
+-- The first time, it also assigns a user ID; after that the ID only changes through set_handle.
 create or replace function public.ensure_profile(target uuid) returns void
-language sql security definer set search_path = '' as $$
-  insert into public.profiles (id, email, display_name, avatar_url, updated_at)
-  select u.id, coalesce(u.email, ''),
-    left(coalesce(u.raw_user_meta_data->>'full_name', u.raw_user_meta_data->>'name', ''), 80),
-    left(coalesce(u.raw_user_meta_data->>'avatar_url', u.raw_user_meta_data->>'picture', ''), 500), now()
-  from auth.users u where u.id = target
-  on conflict (id) do update set email = excluded.email, display_name = excluded.display_name, avatar_url = excluded.avatar_url, updated_at = now();
-$$;
+language plpgsql security definer set search_path = '' as $$
+declare u record;
+begin
+  select * into u from auth.users where id = target;
+  if not found then return; end if;
+  if exists (select 1 from public.profiles where id = target) then
+    update public.profiles set email = coalesce(u.email, ''),
+      display_name = left(coalesce(u.raw_user_meta_data->>'full_name', u.raw_user_meta_data->>'name', ''), 80),
+      avatar_url = left(coalesce(u.raw_user_meta_data->>'avatar_url', u.raw_user_meta_data->>'picture', ''), 500),
+      handle = coalesce(handle, public.new_handle(split_part(coalesce(u.email, ''), '@', 1))), updated_at = now()
+    where id = target;
+  else
+    insert into public.profiles (id, email, display_name, avatar_url, handle) values (target, coalesce(u.email, ''),
+      left(coalesce(u.raw_user_meta_data->>'full_name', u.raw_user_meta_data->>'name', ''), 80),
+      left(coalesce(u.raw_user_meta_data->>'avatar_url', u.raw_user_meta_data->>'picture', ''), 500),
+      public.new_handle(split_part(coalesce(u.email, ''), '@', 1)));
+  end if;
+end $$;
+
+-- Lets you pick your own user ID if it is free.
+create or replace function public.set_handle(wanted text) returns text
+language plpgsql security definer set search_path = '' as $$
+declare h text := lower(ltrim(btrim(wanted), '@'));
+begin
+  if auth.uid() is null then raise exception 'Sign in first.'; end if;
+  if h !~ '^[a-z0-9_]{3,20}$' then raise exception 'User IDs are 3-20 characters: lowercase letters, numbers, and underscores.'; end if;
+  if exists (select 1 from public.profiles where handle = h and id <> auth.uid()) then raise exception 'The user ID @% is taken.', h; end if;
+  perform public.ensure_profile(auth.uid());
+  update public.profiles set handle = h, updated_at = now() where id = auth.uid();
+  return h;
+end $$;
 
 create or replace function public.sync_profile() returns void
 language plpgsql security definer set search_path = '' as $$
@@ -97,14 +152,20 @@ begin
   perform public.ensure_profile(auth.uid());
 end $$;
 
-create or replace function public.request_friend(friend_email text) returns text
+-- Sends a friend request to a user ID (ada_4821 or @ada_4821) or an email address.
+drop function if exists public.request_friend(text);
+create or replace function public.request_friend(target text) returns text
 language plpgsql security definer set search_path = '' as $$
-declare me uuid := auth.uid(); other uuid;
+declare me uuid := auth.uid(); other uuid; wanted text := lower(ltrim(btrim(coalesce(target, '')), '@'));
 begin
   if me is null then raise exception 'Sign in to add friends.'; end if;
-  select u.id into other from auth.users u where lower(u.email) = lower(btrim(friend_email)) limit 1;
-  if other is null then raise exception 'No Papertrail account uses that email yet. Ask them to sign in once first.'; end if;
-  if other = me then raise exception 'That is your own email.'; end if;
+  if position('@' in wanted) > 0 then
+    select u.id into other from auth.users u where lower(u.email) = wanted limit 1;
+  else
+    select p.id into other from public.profiles p where p.handle = wanted;
+  end if;
+  if other is null then raise exception 'No Papertrail user has that user ID or email. They need to sign in once first.'; end if;
+  if other = me then raise exception 'That is you.'; end if;
   perform public.ensure_profile(me);
   perform public.ensure_profile(other);
   if exists (select 1 from public.friendships where requester = other and addressee = me and status = 'pending') then
@@ -136,7 +197,7 @@ declare me uuid := auth.uid(); created uuid;
 begin
   if me is null then raise exception 'Sign in to create a group.'; end if;
   insert into public.reading_groups (name, owner_id) values (btrim(group_name), me) returning id into created;
-  insert into public.reading_group_members (group_id, user_id) values (created, me);
+  insert into public.reading_group_members (group_id, user_id, role) values (created, me, 'admin');
   return created;
 end $$;
 
@@ -144,9 +205,24 @@ create or replace function public.add_group_member(target uuid, friend uuid) ret
 language plpgsql security definer set search_path = '' as $$
 begin
   if auth.uid() is null then raise exception 'Sign in first.'; end if;
-  if not public.is_group_owner(target) then raise exception 'Only the group owner can add people.'; end if;
+  if not public.is_group_admin(target) then raise exception 'Only group admins can add people.'; end if;
   if not public.are_friends(friend) then raise exception 'You can only add people who accepted your friend request.'; end if;
   insert into public.reading_group_members (group_id, user_id) values (target, friend) on conflict do nothing;
+end $$;
+
+-- Admins promote members; only the owner demotes admins. The owner's own role never changes.
+create or replace function public.set_member_role(target uuid, member uuid, new_role text) returns void
+language plpgsql security definer set search_path = '' as $$
+declare was text;
+begin
+  if auth.uid() is null then raise exception 'Sign in first.'; end if;
+  if new_role not in ('admin', 'member') then raise exception 'Roles are admin or member.'; end if;
+  if not public.is_group_admin(target) then raise exception 'Only group admins can change roles.'; end if;
+  if exists (select 1 from public.reading_groups where id = target and owner_id = member) then raise exception 'The group owner is always an admin.'; end if;
+  select role into was from public.reading_group_members where group_id = target and user_id = member;
+  if was is null then raise exception 'That person is not in this group.'; end if;
+  if was = 'admin' and new_role = 'member' and not public.is_group_owner(target) then raise exception 'Only the group owner can remove admin rights.'; end if;
+  update public.reading_group_members set role = new_role where group_id = target and user_id = member;
 end $$;
 
 -- Shares (or re-shares) one library paper into a group. Papers with any matching
@@ -180,11 +256,15 @@ end $$;
 drop trigger if exists drop_member_shares on public.reading_group_members;
 create trigger drop_member_shares after delete on public.reading_group_members for each row execute function public.drop_member_shares();
 
--- Accounts created before this file ran can be found by email straight away.
-insert into public.profiles (id, email, display_name, avatar_url)
-select u.id, coalesce(u.email, ''), left(coalesce(u.raw_user_meta_data->>'full_name', u.raw_user_meta_data->>'name', ''), 80),
-  left(coalesce(u.raw_user_meta_data->>'avatar_url', u.raw_user_meta_data->>'picture', ''), 500)
-from auth.users u on conflict (id) do nothing;
+-- Accounts created before this file ran get a profile and user ID straight away (one at a time, so IDs stay unique).
+do $$
+declare r record;
+begin
+  for r in select u.id from auth.users u left join public.profiles p on p.id = u.id where p.id is null or p.handle is null loop
+    perform public.ensure_profile(r.id);
+  end loop;
+end $$;
+alter table public.profiles alter column handle set not null;
 
 alter table public.profiles enable row level security;
 alter table public.friendships enable row level security;
@@ -206,28 +286,33 @@ create policy "Remove own friendships" on public.friendships for delete to authe
 
 drop policy if exists "Members see group" on public.reading_groups;
 drop policy if exists "Owner renames group" on public.reading_groups;
+drop policy if exists "Admins rename group" on public.reading_groups;
 drop policy if exists "Owner deletes group" on public.reading_groups;
 create policy "Members see group" on public.reading_groups for select to authenticated using (public.is_group_member(id));
-create policy "Owner renames group" on public.reading_groups for update to authenticated using ((select auth.uid()) = owner_id) with check ((select auth.uid()) = owner_id);
+create policy "Admins rename group" on public.reading_groups for update to authenticated using (public.is_group_admin(id)) with check (public.is_group_admin(id));
 create policy "Owner deletes group" on public.reading_groups for delete to authenticated using ((select auth.uid()) = owner_id);
 
 drop policy if exists "Members see members" on public.reading_group_members;
 drop policy if exists "Leave or remove members" on public.reading_group_members;
 create policy "Members see members" on public.reading_group_members for select to authenticated using (public.is_group_member(group_id));
--- Members may leave; the owner may remove others (the owner deletes the group instead of leaving).
+-- Anyone but the owner may leave. Admins remove members; only the owner removes admins.
+-- (The owner deletes the group instead of leaving.)
 create policy "Leave or remove members" on public.reading_group_members for delete to authenticated using (
-  case when public.is_group_owner(group_id) then user_id <> (select auth.uid()) else user_id = (select auth.uid()) end);
+  case when public.is_group_owner(group_id) then user_id <> (select auth.uid())
+       when public.is_group_admin(group_id) then user_id = (select auth.uid()) or role = 'member'
+       else user_id = (select auth.uid()) end);
 
 drop policy if exists "Members see shares" on public.group_shares;
 drop policy if exists "Unshare own or as owner" on public.group_shares;
+drop policy if exists "Unshare own or as admin" on public.group_shares;
 create policy "Members see shares" on public.group_shares for select to authenticated using (public.is_group_member(group_id));
-create policy "Unshare own or as owner" on public.group_shares for delete to authenticated using (
-  user_id = (select auth.uid()) or public.is_group_owner(group_id));
+create policy "Unshare own or as admin" on public.group_shares for delete to authenticated using (
+  user_id = (select auth.uid()) or public.is_group_admin(group_id));
 
-revoke all on function public.is_group_member(uuid), public.is_group_owner(uuid), public.are_friends(uuid), public.can_see_profile(uuid),
-  public.ensure_profile(uuid), public.sync_profile(), public.request_friend(text), public.respond_friend(uuid, boolean),
+revoke all on function public.is_group_member(uuid), public.is_group_owner(uuid), public.is_group_admin(uuid), public.set_member_role(uuid, uuid, text), public.are_friends(uuid), public.can_see_profile(uuid),
+  public.ensure_profile(uuid), public.new_handle(text), public.set_handle(text), public.sync_profile(), public.request_friend(text), public.respond_friend(uuid, boolean),
   public.create_reading_group(text), public.add_group_member(uuid, uuid), public.share_paper(uuid, text, text[], jsonb), public.drop_member_shares() from public, anon, authenticated;
 -- Then allow only what the app calls (helpers used inside policies included).
-grant execute on function public.is_group_member(uuid), public.is_group_owner(uuid), public.are_friends(uuid), public.can_see_profile(uuid),
-  public.sync_profile(), public.request_friend(text), public.respond_friend(uuid, boolean),
+grant execute on function public.is_group_member(uuid), public.is_group_owner(uuid), public.is_group_admin(uuid), public.set_member_role(uuid, uuid, text), public.are_friends(uuid), public.can_see_profile(uuid),
+  public.sync_profile(), public.set_handle(text), public.request_friend(text), public.respond_friend(uuid, boolean),
   public.create_reading_group(text), public.add_group_member(uuid, uuid), public.share_paper(uuid, text, text[], jsonb) to authenticated;

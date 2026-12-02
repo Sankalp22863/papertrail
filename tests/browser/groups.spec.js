@@ -8,8 +8,9 @@ const me='11111111-1111-4111-8111-111111111111',ada='22222222-2222-4222-8222-222
 const others=Array.from({length:8},(_,i)=>`4444444${i}-4444-4444-8444-444444444444`);
 const user={id:me,email:'reader@example.test',aud:'authenticated',role:'authenticated',app_metadata:{provider:'google'},user_metadata:{},created_at:'2026-01-01T00:00:00Z'};
 const session={user,access_token:'test-access-token',refresh_token:'test-refresh-token',token_type:'bearer',expires_in:3600,expires_at:Math.floor(Date.now()/1000)+3600};
+const second={id:'lib-2',title:'Tensor Compilers for Sparse Workloads',url:'https://arxiv.org/abs/2301.00001',authors:'Reader One',year:'2024',venue:'PLDI',status:'To read',groups:['Compilers'],takeaway:'',notes:'',ratings:{},abstract:'',methods:'',findings:'',limitations:'',nextSteps:'',addedAt:'2026-02-01'};
 const mine={id:'lib-1',title:'Efficient Memory Systems for Training',url:'https://doi.org/10.1145/3000001',authors:'Reader One',year:'2025',venue:'ISCA',status:'Read',groups:['Memory'],takeaway:'My takeaway.',notes:'PRIVATE NOTE',ratings:{Memory:5},abstract:'',methods:'',findings:'',limitations:'',nextSteps:'',addedAt:'2026-01-01'};
-const profiles=[{id:me,email:'reader@example.test',display_name:'Reader One',avatar_url:''},{id:ada,email:'ada@example.test',display_name:'Ada Lovelace',avatar_url:''},{id:bob,email:'bob@example.test',display_name:'Bob Byte',avatar_url:''},...others.map((id,i)=>({id,email:`u${i}@example.test`,display_name:`Reader ${i+2}`,avatar_url:''}))];
+const profiles=[{id:me,email:'reader@example.test',display_name:'Reader One',avatar_url:'',handle:'reader_0001'},{id:ada,email:'ada@example.test',display_name:'Ada Lovelace',avatar_url:'',handle:'ada_lovelace'},{id:bob,email:'bob@example.test',display_name:'Bob Byte',avatar_url:'',handle:'bob_byte'},...others.map((id,i)=>({id,email:`u${i}@example.test`,display_name:`Reader ${i+2}`,avatar_url:''}))];
 const snap=(p,extra={})=>({title:p.title,authors:p.authors||'',year:p.year||'',venue:p.venue||'',url:p.url||'',status:p.status||'To read',takeaway:'',methods:'',findings:'',limitations:'',nextSteps:'',abstract:'',topics:[],...extra});
 const shares=[
  {group_id:'g1',user_id:me,tile_id:'t1',paper_id:'lib-1',paper_keys:['doi:10.1145/3000001'],paper:snap(mine,{takeaway:'My takeaway.'}),shared_at:'2026-11-01T00:00:00Z'},
@@ -17,18 +18,24 @@ const shares=[
  ...others.map((id,i)=>({group_id:'g1',user_id:id,tile_id:'t1',paper_id:'o'+i,paper_keys:['doi:10.1145/3000001'],paper:snap(mine,{takeaway:`Reader ${i+2} notes.`}),shared_at:`2026-11-0${i+3>9?9:i+3}T00:00:00Z`})),
  {group_id:'g1',user_id:ada,tile_id:'t2',paper_id:'a-2',paper_keys:['arxiv:2205.14135'],paper:snap({title:'FlashAttention: Fast and Memory-Efficient Exact Attention',url:'https://arxiv.org/abs/2205.14135',year:'2022',venue:'NeurIPS'},{takeaway:'Tiling beats HBM traffic.',topics:['Memory systems']}),shared_at:'2026-11-20T00:00:00Z'},
 ];
-async function mock(page,shareCalls){
+async function mock(page,shareCalls,rpcCalls=[]){
  await page.route(base+'/**',async route=>{
   const url=decodeURIComponent(route.request().url());
   if(url.includes('/auth/v1/user'))return route.fulfill({json:user});
-  if(url.includes('/rest/v1/libraries'))return route.fulfill({json:{data:{papers:[mine],goals:[]}}});
+  if(url.includes('/rest/v1/libraries'))return route.fulfill({json:{data:{papers:[mine,second],goals:[]}}});
+  if(url.includes('/rest/v1/rpc/request_friend')){rpcCalls.push(['request_friend',route.request().postDataJSON()]);return route.fulfill({json:'pending'});}
+  if(url.includes('/rest/v1/rpc/set_handle')){rpcCalls.push(['set_handle',route.request().postDataJSON()]);return route.fulfill({json:'reader_one'});}
   if(url.includes('/rest/v1/rpc/share_paper')){shareCalls.push(route.request().postDataJSON());return route.fulfill({json:'t1'});}
   if(url.includes('/rest/v1/profiles'))return route.fulfill({json:profiles});
   if(url.includes('/rest/v1/friendships'))return route.fulfill({json:[{requester:me,addressee:ada,status:'accepted'},{requester:bob,addressee:me,status:'pending'},...others.map(id=>({requester:me,addressee:id,status:'accepted'}))]});
-  if(url.includes('/rest/v1/reading_groups'))return route.fulfill({json:[{id:'g1',name:'Memory club',owner_id:me,created_at:'2026-10-01T00:00:00Z'}]});
-  if(url.includes('/rest/v1/reading_group_members'))return route.fulfill({json:[me,ada,...others].map(user_id=>({group_id:'g1',user_id}))});
+  if(url.includes('/rest/v1/rpc/set_member_role')){rpcCalls.push(['set_member_role',route.request().postDataJSON()]);return route.fulfill({json:null});}
+  if(url.includes('/rest/v1/reading_groups'))return route.fulfill({json:[{id:'g1',name:'Memory club',owner_id:me,created_at:'2026-10-01T00:00:00Z'},{id:'g2',name:"Ada's circle",owner_id:ada,created_at:'2026-10-02T00:00:00Z'}]});
+  if(url.includes('/rest/v1/reading_group_members'))return route.fulfill({json:[
+   ...[me,ada,...others].map(user_id=>({group_id:'g1',user_id,role:user_id===me||user_id===ada?'admin':'member'})),
+   {group_id:'g2',user_id:ada,role:'admin'},{group_id:'g2',user_id:me,role:'member'},{group_id:'g2',user_id:bob,role:'member'}]});
   if(url.includes('/rest/v1/group_shares')){
    if(url.includes('user_id=eq.'))return route.fulfill({json:[]}); // library sync: nothing stale
+   if(url.includes('group_id=eq.g2'))return route.fulfill({json:[]});
    if(url.includes('paper_keys=ov.'))return route.fulfill({json:shareCalls.length?shares.slice(0,1):[]});
    return route.fulfill({json:shares});
   }
@@ -42,12 +49,11 @@ test('group tiles show each sharer as a circle; picking one shows their version'
  await page.goto('/');
  await page.getByRole('button',{name:'Groups',exact:true}).click();
  await expect(page.getByRole('tab',{name:/Memory club/})).toHaveAttribute('aria-selected','true');
- await expect(page.getByText('Ada Lovelace').first()).toBeVisible();
- await expect(page.getByRole('button',{name:'Accept Bob Byte'})).toBeVisible();
+ await expect(page.getByRole('list',{name:'Members'})).toContainText('Ada Lovelace');
  const tile=page.getByRole('article',{name:'Efficient Memory Systems for Training'});
  const strip=tile.getByRole('tablist');
  await expect(strip.getByRole('tab')).toHaveCount(10);
- await expect(tile.getByText('10/10')).toBeVisible();
+ await expect(tile.getByText('10/10 versions')).toBeVisible();
  await expect(strip.getByRole('tab').first()).toHaveAccessibleName('Your version');
  expect(await strip.evaluate(el=>getComputedStyle(el).overflowX)).toBe('auto');
  expect(await strip.evaluate(el=>el.scrollWidth>el.clientWidth)).toBe(true);
@@ -91,4 +97,91 @@ test('signed-out visitors are asked to sign in on the Groups page',async({page})
  await page.goto('/');
  await page.getByRole('button',{name:'Groups',exact:true}).click();
  await expect(page.getByRole('heading',{name:'Sign in to read with friends'})).toBeVisible();
+});
+test('signing out while group copies sync shows no permission error',async({page})=>{
+ await page.route(base+'/**',async route=>{
+  const url=decodeURIComponent(route.request().url());
+  if(url.includes('/auth/v1/user'))return route.fulfill({json:user});
+  if(url.includes('/rest/v1/libraries'))return route.fulfill({json:{data:{papers:[mine],goals:[]}}});
+  // The sync's request lands after sign-out and is refused, as Supabase does for signed-out visitors.
+  if(url.includes('/rest/v1/group_shares')){await new Promise(r=>setTimeout(r,600));return route.fulfill({status:401,json:{code:'42501',message:'permission denied for table group_shares'}});}
+  return route.fulfill({json:[]});
+ });
+ await page.addInitScript(({key,session})=>localStorage.setItem(key,JSON.stringify(session)),{key,session});
+ await page.goto('/');
+ await expect(page.getByRole('button',{name:'Sign out',exact:true})).toBeVisible();
+ await page.evaluate(key=>{localStorage.removeItem(key);const channel=new BroadcastChannel(key);channel.postMessage({event:'SIGNED_OUT',session:null});setTimeout(()=>channel.close(),100);},key);
+ await expect(page.getByRole('button',{name:'Log in',exact:true})).toBeVisible();
+ await page.waitForTimeout(1200);
+ await expect(page.getByRole('alert')).toHaveCount(0);
+});
+test('your user ID is shown and friends can be added by user ID',async({page})=>{
+ const calls=[];
+ await mock(page,[],calls);
+ await page.goto('/');
+ await page.getByRole('button',{name:'Friends',exact:true}).click();
+ await expect(page.getByLabel('Your user ID')).toHaveText('@reader_0001');
+ await expect(page.getByRole('button',{name:'Accept Bob Byte'})).toBeVisible();
+ await expect(page.getByText('@ada_lovelace')).toBeVisible();
+ await page.getByLabel("Friend's user ID or email").fill('@bob_byte');
+ await page.getByRole('button',{name:'Add',exact:true}).click();
+ await expect(page.getByRole('status')).toContainText('Friend request sent');
+ await page.getByRole('button',{name:'Change',exact:true}).click();
+ await page.getByLabel('New user ID').fill('no');
+ await page.getByRole('button',{name:'Save',exact:true}).click();
+ await expect(page.getByRole('alert')).toContainText('3-20 characters');
+ await page.getByLabel('New user ID').fill('@Reader_One');
+ await page.getByRole('button',{name:'Save',exact:true}).click();
+ await expect(page.getByRole('status')).toContainText('Your user ID is now @reader_one');
+ await page.screenshot({path:'test-results/user-id.png'});
+ expect(calls).toEqual([['request_friend',{target:'@bob_byte'}],['set_handle',{wanted:'reader_one'}]]);
+});
+test('the + button shares library papers, or a new paper, into the open group',async({page})=>{
+ const calls=[];
+ await mock(page,calls);
+ await page.goto('/');
+ await page.getByRole('button',{name:'Groups',exact:true}).click();
+ await expect(page.getByText('10/10 versions')).toBeVisible();
+ await page.screenshot({path:'test-results/groups-split.png'});
+ await page.getByRole('button',{name:'Add papers to Memory club'}).click();
+ const dialog=page.getByRole('dialog',{name:'Add papers to Memory club'});
+ await expect(dialog.getByRole('button',{name:'Unshare Efficient Memory Systems for Training'})).toBeVisible();
+ await dialog.getByLabel('Search your library').fill('sparse');
+ await expect(dialog.getByRole('listitem')).toHaveCount(1);
+ await dialog.getByRole('button',{name:'Share Tensor Compilers for Sparse Workloads'}).click();
+ await expect.poll(()=>calls.length).toBe(1);
+ expect(calls[0]).toMatchObject({target:'g1',library_paper_id:'lib-2',keys:['arxiv:2301.00001','title:tensor compilers for sparse workloads']});
+ await dialog.getByRole('button',{name:'New paper'}).click();
+ await page.getByLabel('Paper title').fill('A Brand New Paper on Memory Disaggregation');
+ await page.getByRole('button',{name:'Add paper',exact:true}).click();
+ await expect(page.getByRole('status')).toContainText('added to your library and shared with the group');
+ expect(calls[1]).toMatchObject({target:'g1',snapshot:{title:'A Brand New Paper on Memory Disaggregation'}});
+});
+test('admins manage people and versions; members cannot',async({page})=>{
+ const calls=[];
+ await mock(page,[],calls);
+ await page.goto('/');
+ await page.getByRole('button',{name:'Groups',exact:true}).click();
+ const members=page.getByRole('list',{name:'Members'});
+ // In Memory club I am the owner: Ada is an admin, the rest are members.
+ await expect(members.getByRole('listitem').filter({hasText:'Ada Lovelace'})).toContainText('admin');
+ await expect(page.getByRole('button',{name:'Make Ada Lovelace a member'})).toBeVisible();
+ await expect(page.getByRole('button',{name:'Remove Ada Lovelace from group'})).toBeVisible();
+ await page.getByRole('button',{name:'Make Reader 2 an admin'}).click();
+ await expect(page.getByRole('status')).toContainText('Reader 2 is now an admin');
+ expect(calls).toEqual([['set_member_role',{target:'g1',member:others[0],new_role:'admin'}]]);
+ const tile=page.getByRole('article',{name:'Efficient Memory Systems for Training'});
+ await tile.getByRole('tab',{name:"Ada Lovelace's version"}).click();
+ await expect(tile.getByRole('button',{name:'Take down'})).toBeVisible();
+ await page.screenshot({path:'test-results/roles-owner.png'});
+ // In Ada's circle I am a plain member.
+ await page.getByRole('tab',{name:/Ada's circle/}).click();
+ await expect(page.getByRole('heading',{name:"Ada's circle"})).toBeVisible();
+ await expect(page.getByText("You're a member: you can share papers and leave.")).toBeVisible();
+ await expect(page.getByRole('article')).toHaveCount(0); // never Memory club's tiles
+ await expect(page.getByRole('combobox',{name:'Add a friend to this group'})).toHaveCount(0);
+ await expect(members.getByRole('button')).toHaveCount(0);
+ await expect(page.getByRole('button',{name:'Leave group'})).toBeVisible();
+ await expect(page.getByRole('button',{name:'Delete group'})).toHaveCount(0);
+ await page.screenshot({path:'test-results/roles-member.png'});
 });

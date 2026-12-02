@@ -17,14 +17,17 @@ export async function syncProfile() { check(await cloud.rpc('sync_profile')); }
 /** Everything the groups page needs except the shared papers. Row-level security limits it to the viewer's circle. */
 export async function loadSocial() {
   const [profiles, friendships, groups, members] = await Promise.all([
-    cloud.from('profiles').select('id,email,display_name,avatar_url'),
+    cloud.from('profiles').select('id,email,display_name,avatar_url,handle'),
     cloud.from('friendships').select('requester,addressee,status,created_at'),
     cloud.from('reading_groups').select('id,name,owner_id,created_at').order('created_at'),
-    cloud.from('reading_group_members').select('group_id,user_id,joined_at').order('joined_at'),
+    cloud.from('reading_group_members').select('group_id,user_id,role,joined_at').order('joined_at'),
   ].map(p => p.then(check)));
   return {profiles: list(profiles), friendships: list(friendships), groups: list(groups), members: list(members)};
 }
-export async function requestFriend(email) { return check(await cloud.rpc('request_friend', {friend_email: email})); }
+/** Sends a friend request to a user ID (ada_4821 or @ada_4821) or an email address. */
+export async function requestFriend(target) { return check(await cloud.rpc('request_friend', {target})); }
+/** Changes my user ID; returns the saved ID. */
+export async function setHandle(wanted) { return check(await cloud.rpc('set_handle', {wanted})); }
 export async function respondFriend(other, accept) { check(await cloud.rpc('respond_friend', {other, accept})); }
 export async function removeFriend(me, other) {
   check(await cloud.from('friendships').delete().or(`and(requester.eq.${me},addressee.eq.${other}),and(requester.eq.${other},addressee.eq.${me})`));
@@ -32,6 +35,8 @@ export async function removeFriend(me, other) {
 export async function createGroup(name) { return check(await cloud.rpc('create_reading_group', {group_name: name})); }
 export async function deleteGroup(id) { check(await cloud.from('reading_groups').delete().eq('id', id)); }
 export async function addMember(groupId, userId) { check(await cloud.rpc('add_group_member', {target: groupId, friend: userId})); }
+/** Admins promote members; only the owner demotes admins (enforced in the database). */
+export async function setMemberRole(groupId, userId, role) { check(await cloud.rpc('set_member_role', {target: groupId, member: userId, new_role: role})); }
 export async function removeMember(groupId, userId) { check(await cloud.from('reading_group_members').delete().eq('group_id', groupId).eq('user_id', userId)); }
 
 const SHARE_COLUMNS = 'group_id,user_id,tile_id,paper_id,paper_keys,paper,shared_at';

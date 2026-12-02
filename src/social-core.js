@@ -59,9 +59,24 @@ export function friendLists(friendships, me) {
   }
   return out;
 }
+/** What I may do to another member of a group (the database enforces the same rules). */
+export function memberActions({me, ownerId, roles, target}) {
+  const none = {remove: false, promote: false, demote: false};
+  if (target === me || target === ownerId || roles[me] !== 'admin') return none;
+  const owner = me === ownerId, theirs = roles[target];
+  return {remove: owner || theirs === 'member', promote: theirs === 'member', demote: owner && theirs === 'admin'};
+}
+/** owner, admin, or member, for labels. */
+export const roleLabel = (id, ownerId, roles) => id === ownerId ? 'owner' : roles[id] === 'admin' ? 'admin' : 'member';
 export function displayName(profile) {
   if (!profile) return 'Unknown reader';
-  return profile.display_name?.trim() || profile.email?.split('@')[0] || 'Reader';
+  return profile.display_name?.trim() || profile.handle || profile.email?.split('@')[0] || 'Reader';
+}
+/** A user ID as typed (spaces, a leading @, and capitals ignored). */
+export const cleanHandle = text => String(text || '').trim().replace(/^@+/, '').toLowerCase();
+/** Why a user ID can't be used, or '' when it is fine (the database checks it again). */
+export function handleProblem(text) {
+  return /^[a-z0-9_]{3,20}$/.test(cleanHandle(text)) ? '' : 'User IDs are 3-20 characters: lowercase letters, numbers, and underscores.';
 }
 export function initials(profile) {
   const words = displayName(profile).split(/[\s._-]+/).filter(Boolean);
