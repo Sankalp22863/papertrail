@@ -42,16 +42,36 @@ test('a project runs from a template through its workflow, links, papers, and sn
  await expect(page.getByText('Use a full http or https link.')).toBeVisible();
 
  // Papers from the library.
- await page.getByRole('button',{name:'Choose papers'}).click();
- const pick=page.getByRole('dialog',{name:'Papers in this project'});
+ await page.getByRole('button',{name:'Add papers',exact:true}).click();
+ const pick=page.getByRole('dialog',{name:'Add papers to this project'});
  await pick.getByRole('checkbox',{name:/Attention Is All You Need/}).check();
  await pick.getByRole('checkbox',{name:/FlashAttention/}).check();
  // Titles must be readable, not pushed out by a full-width checkbox.
  await expect(pick.getByText('Attention Is All You Need',{exact:true})).toBeInViewport();
  expect(await pick.locator('.paper-checklist').evaluate(el=>el.scrollWidth<=el.clientWidth)).toBe(true);
  await page.screenshot({path:'test-results/project-papers.png'});
- await pick.getByRole('button',{name:'Save (2)'}).click();
- await expect(page.getByRole('button',{name:/Attention Is All You Need/})).toBeVisible();
+ await pick.getByRole('button',{name:'Add 2 papers'}).click();
+ await expect(page.getByRole('button',{name:/^Attention Is All You Need/})).toBeVisible();
+ // Papers already in the project are greyed out; partial words search the rest.
+ await page.getByRole('button',{name:'Add papers',exact:true}).click();
+ const again=page.getByRole('dialog',{name:'Add papers to this project'});
+ await expect(again.getByRole('checkbox',{name:/Attention Is All You Need/})).toBeDisabled();
+ await expect(again.getByRole('checkbox',{name:/Attention Is All You Need/})).toBeChecked();
+ await again.getByLabel('Search your library').fill('low rank');
+ await expect(again.getByRole('listitem')).toHaveCount(1);
+ await expect(again.getByRole('listitem')).toContainText('LoRA');
+ await again.getByLabel('Search your library').fill('effic attent');
+ await expect(again.getByRole('listitem')).toContainText('FlashAttention');
+ await again.getByRole('button',{name:'Cancel'}).click();
+ // Removing goes through the ⋯ menu, with a confirmation.
+ await page.getByRole('button',{name:'More actions for FlashAttention: Fast and Memory-Efficient Exact Attention with IO-Awareness'}).click();
+ await page.getByRole('menuitem',{name:'Remove from project'}).click();
+ await page.getByRole('dialog',{name:'Remove this paper?'}).getByRole('button',{name:'Remove'}).click();
+ await expect(page.getByText('papers [1]')).toBeVisible();
+ await page.getByRole('button',{name:'Add papers',exact:true}).click();
+ await page.getByRole('dialog',{name:'Add papers to this project'}).getByRole('checkbox',{name:/FlashAttention/}).check();
+ await page.getByRole('dialog',{name:'Add papers to this project'}).getByRole('button',{name:'Add 1 paper'}).click();
+ await expect(page.getByText('papers [2]')).toBeVisible();
  // Long paper lists scroll inside the panel instead of stretching the page.
  expect(await page.locator('.project-papers').evaluate(el=>getComputedStyle(el).overflowY)).toBe('auto');
  expect(await page.locator('.project-papers').evaluate(el=>parseFloat(getComputedStyle(el).maxHeight))).toBeLessThanOrEqual(340);
@@ -114,10 +134,10 @@ test('paper cards show project tags; several projects collapse into a list',asyn
   await create.getByLabel('Project name').fill(name);
   await create.getByRole('button',{name:'Create project'}).click();
   await expect(page.getByRole('heading',{name})).toBeVisible();
-  await page.getByRole('button',{name:'Choose papers'}).click();
-  const pick=page.getByRole('dialog',{name:'Papers in this project'});
+  await page.getByRole('button',{name:'Add papers',exact:true}).click();
+  const pick=page.getByRole('dialog',{name:'Add papers to this project'});
   for(const p of papers)await pick.getByRole('checkbox',{name:p}).check();
-  await pick.getByRole('button',{name:/^Save/}).click();
+  await pick.getByRole('button',{name:/^Add \d papers?$/}).click();
  }
  await project('Attention costs',[/Attention Is All You Need/,/FlashAttention/]);
  await project('Memory survey',[/FlashAttention/]);

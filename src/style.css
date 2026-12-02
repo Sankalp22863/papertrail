@@ -897,3 +897,17 @@ input[type=file]::file-selector-button { font: inherit; background: var(--panel-
 .project-tiles + .project-papers { margin-top: 6px }
 .version-body { display: flex; flex-direction: column }
 .version-actions { justify-content: flex-end; flex-wrap: wrap }
+/* Add papers picker + row menus */
+.share-collapsed { border: 1px solid var(--border); padding: 10px 12px; margin-bottom: 12px }
+.share-collapsed > summary { cursor: pointer; font-size: 12px; color: var(--dim) }
+.share-collapsed > summary b { color: var(--accent); font-weight: 600 }
+.share-collapsed[open] > summary { margin-bottom: 10px }
+.share-collapsed .share-options { margin: 0 }
+.picker-search { margin-bottom: 4px }
+.modal-body label.picker-row.in-project { opacity: .45; cursor: default; border-style: dashed }
+.paper-row { display: flex; align-items: center; gap: 4px }
+.paper-row > .related { flex: 1; min-width: 0 }
+.row-menu { position: relative; flex: none }
+.row-menu .icon-button { padding: 6px }
+.row-menu-list { left: auto; right: 0; min-width: 190px }
+.row-menu-list button.danger { color: var(--red) }

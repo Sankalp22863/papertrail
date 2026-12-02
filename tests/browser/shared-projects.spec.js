@@ -121,11 +121,24 @@ test('a paper several members added shows one row; pick a person to read their v
  await modal.getByRole('button',{name:'Remove my version'}).click();
  await page.getByRole('dialog',{name:'Remove your version?'}).getByRole('button',{name:'Remove'}).click();
  await expect.poll(()=>db.deletes.length).toBe(1);
+ await page.getByRole('button',{name:'More actions for Attention Is All You Need'}).click();
+ await expect(page.getByRole('menuitem',{name:'Remove for everyone'})).toBeVisible();
+ await page.getByRole('menuitem',{name:'Remove for everyone'}).click();
+ await page.getByRole('dialog',{name:'Remove this paper for everyone?'}).getByRole('button',{name:'Remove for everyone'}).click();
+ await expect.poll(()=>db.deletes.length).toBe(2);
+ expect(db.deletes[1]).toContain('tile_id=eq.tA');
+ expect(db.deletes[1]).not.toContain('user_id=');
  expect(db.deletes[0]).toContain(`user_id=eq.${me}`);
  // Choosing papers in a shared project uses the share checklist; my paper starts ticked.
- await page.getByRole('button',{name:'Choose papers'}).click();
- const pick=page.getByRole('dialog',{name:'Papers in this project'});
+ await page.getByRole('button',{name:'Add papers',exact:true}).click();
+ const pick=page.getByRole('dialog',{name:'Add papers to this project'});
+ // The sharing choices are collapsed to one line; open it to change them.
+ await expect(pick.getByText('Sharing with your version:')).toContainText('summary + PDF, notes, ratings');
+ await expect(pick.getByRole('checkbox',{name:/Annotated PDF/})).toBeHidden();
+ await pick.getByText('Sharing with your version:').click();
  await expect(pick.getByRole('checkbox',{name:/Annotated PDF/})).toBeChecked();
  await expect(pick.getByRole('checkbox',{name:/Personal notes/})).toBeChecked();
  await expect(pick.getByRole('checkbox',{name:/Attention Is All You Need/})).toBeChecked();
+ await expect(pick.getByRole('checkbox',{name:/Attention Is All You Need/})).toBeDisabled();
+ await page.screenshot({path:'test-results/add-papers.png'});
 });

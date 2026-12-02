@@ -168,3 +168,12 @@ export function slidesEmbedUrl(url) {
     return m[1] ? `https://docs.google.com/presentation/d/e/${m[2]}/embed` : `https://docs.google.com/presentation/d/${m[2]}/embed`;
   } catch { return ''; }
 }
+
+const fold = s => String(s ?? '').toLowerCase().normalize('NFKD').replace(/[\u0300-\u036f]/g, '');
+/** Search a library paper: every word typed must appear somewhere (partial words count, any order). */
+export function paperMatches(paper, query) {
+  const words = fold(query).split(/[^a-z0-9]+/).filter(Boolean);
+  if (!words.length) return true;
+  const hay = fold([paper.title, paper.authors, paper.venue, paper.year, paper.status, ...(paper.groups || [])].join(' ')).replace(/[^a-z0-9]+/g, ' ');
+  return words.every(w => hay.includes(w));
+}

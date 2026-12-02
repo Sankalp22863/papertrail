@@ -151,3 +151,5 @@ export async function setGroupMeeting(groupId, meeting) { return check(await clo
 export async function loadGroupMeetings() { return list(check(await cloud.from('reading_groups').select('id,name,meeting').not('meeting', 'is', null))); }
 /** My own profile row (user ID, name, photo), for the sidebar. */
 export async function loadMyProfile(id) { return check(await cloud.from('profiles').select('handle,display_name,avatar_url').eq('id', id).maybeSingle()); }
+/** Project owner: remove every member's version of one paper. */
+export async function removeProjectTile(projectId, tileId) { check(await cloud.from('project_shares').delete().eq('project_id', projectId).eq('tile_id', tileId)); }

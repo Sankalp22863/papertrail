@@ -69,3 +69,13 @@ test('shared projects keep paper references every member can see', () => {
   const snap = captureSnapshot({...project, paperIds: undefined, paperRefs: data.paperRefs}, [mine]);
   assert.deepEqual([snap.state.papers, snap.state.papersRead], [1, 1]);
 });
+import {paperMatches} from '../src/projects-core.js';
+test('paper search matches partial words in any order', () => {
+  const p = {title: 'Tensor Compilers for Sparse Workloads', authors: 'Ada Lovelace', venue: 'PLDI', year: '2024', groups: ['Compilers']};
+  assert.equal(paperMatches(p, 'tens comp'), true);
+  assert.equal(paperMatches(p, 'COMP tens'), true);
+  assert.equal(paperMatches(p, 'lovel pldi 2024'), true);
+  assert.equal(paperMatches(p, 'tensor-compilers'), true);
+  assert.equal(paperMatches(p, 'dense'), false);
+  assert.equal(paperMatches(p, '  '), true);
+});
