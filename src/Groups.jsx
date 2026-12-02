@@ -1,10 +1,12 @@
 import React, {useCallback, useEffect, useRef, useState} from 'react';
-import {Users, UserPlus, Check, X, Plus, Trash2, LogOut, Share2, ArrowUpRight, RefreshCw, BookOpen, Crown, Info, Mail, Search, FilePlus, FileText, NotebookPen, Star, ShieldCheck, ShieldPlus, ShieldMinus} from 'lucide-react';
+import {Users, UserPlus, Check, X, Plus, Trash2, LogOut, Share2, ArrowUpRight, RefreshCw, BookOpen, Clock, Crown, Info, Mail, Search, FilePlus, FileText, NotebookPen, Star, ShieldCheck, ShieldPlus, ShieldMinus} from 'lucide-react';
 import {Modal, Points} from './ui';
+import {MeetingSummary, MeetingEditor} from './Meeting';
+import {nextMeeting, describeMeeting} from './meeting-core';
 import {pdfUrl} from './storage';
 import {inviteEmail, inviteWhat} from '../supabase/functions/_shared/invite-email.js';
 import {safeUrl, shortAuthors} from './research';
-import {loadSocial, setMemberRole, setHandle, syncProfile, requestFriend, respondFriend, removeFriend, cancelRequest, createInvite, cancelInvite, listInvites, emailInvite, inviteLink, createGroup, deleteGroup, addMember, removeMember, loadShares, sharesOf, sharePaper, unshare, GROUPS_SETUP} from './social';
+import {loadSocial, setGroupMeeting, setMemberRole, setHandle, syncProfile, requestFriend, respondFriend, removeFriend, cancelRequest, createInvite, cancelInvite, listInvites, emailInvite, inviteLink, createGroup, deleteGroup, addMember, removeMember, loadShares, sharesOf, sharePaper, unshare, GROUPS_SETUP} from './social';
 import {MAX_SHARERS, SHARE_ALL, includeOf, sharablePdf, groupRatings, memberActions, roleLabel, buildTiles, inLibrary, friendLists, handleProblem, cleanHandle, displayName, initials, avatarColor, avatarUrl, shareKeys} from './social-core';
 
 /** A round photo (or initials) for one reader. */
@@ -52,7 +54,7 @@ function PersonRow({c,id,detail,children}){
  return <li><Avatar profile={p}/><span><strong>{displayName(p)}</strong><small>{detail??c.tag(id)}</small></span>{children}</li>;
 }
 
-export function FriendsPage({user,onLogin,requestsVersion=0,onIncoming}){
+export function FriendsPage({user,onLogin,requestsVersion=0,onIncoming,onHandle}){
  const c=useCircle(user);
  // A new request noticed elsewhere in the app reloads this page; the badge follows what is shown here.
  useEffect(()=>{if(requestsVersion)c.refresh();},[requestsVersion]);
@@ -60,6 +62,7 @@ export function FriendsPage({user,onLogin,requestsVersion=0,onIncoming}){
  const [target,setTarget]=useState(''),[editingId,setEditingId]=useState(null),[copied,setCopied]=useState(false),[inviting,setInviting]=useState(false);
  const {social,me,busy,act,refresh,friends,incoming,outgoing}=c;
  const myId=social.profiles.find(p=>p.id===me)?.handle;
+ useEffect(()=>{if(myId)onHandle?.(myId);},[myId]);
  // A brand-new account may not have its profile (and user ID) yet: create it once, then reload.
  const askedProfile=useRef(false);
  useEffect(()=>{if(user&&!social.loading&&!social.error&&!myId&&!askedProfile.current){askedProfile.current=true;syncProfile().then(refresh).catch(()=>{});}},[user,social.loading,social.error,myId,refresh]);
@@ -99,7 +102,7 @@ export function FriendsPage({user,onLogin,requestsVersion=0,onIncoming}){
  </div>;
 }
 
-export function GroupsPage({user,library,onAddPaper,onNewPaper,onLogin,onFriends,sharesVersion=0,openGroup}){
+export function GroupsPage({user,library,onAddPaper,onNewPaper,onLogin,onFriends,sharesVersion=0,openGroup,onMeetingsChanged}){
  const c=useCircle(user);
  const {social,me,busy,act,profile,friends}=c;
  const [active,setActive]=useState(null),[loaded,setLoaded]=useState({group:null,rows:[]}),[sharesLoading,setSharesLoading]=useState(false);
@@ -134,6 +137,7 @@ export function GroupsPage({user,library,onAddPaper,onNewPaper,onLogin,onFriends
    {social.groups.length?<ul className="group-items" role="tablist" aria-orientation="vertical">{social.groups.map(g=>{const ids=membersOf(g.id);return <li key={g.id}><button role="tab" aria-selected={g.id===active} className={g.id===active?'group-item chosen':'group-item'} onClick={()=>setActive(g.id)}>
     <span className="group-item-name">{g.name}{g.owner_id===me&&<Crown size={12} aria-label="you own this group"/>}</span>
     <span className="group-item-meta"><span className="stacked">{ids.slice(0,4).map(id=><Avatar key={id} profile={profile(id)} size={22}/>)}</span><small>{ids.length} {ids.length===1?'member':'members'} · you're {roleLabel(me,g.owner_id,rolesOf(g.id))}</small></span>
+    {(()=>{const start=nextMeeting(g.meeting);return start&&<span className="meeting-chip"><Clock size={11}/>{describeMeeting(g.meeting,start)}</span>;})()}
    </button></li>;})}</ul>:<p className="muted small">No groups yet. Name one above to start.</p>}
   </aside>
   <section className="group-view">
@@ -144,6 +148,7 @@ export function GroupsPage({user,library,onAddPaper,onNewPaper,onLogin,onFriends
       <button onClick={()=>setPicking('info')}><Info size={15}/>Group info</button>
      </div>
      <button className="member-stack" aria-label={`${members.length} members: open group info`} onClick={()=>setPicking('info')}><span className="stacked">{members.slice(0,6).map(id=><Avatar key={id} profile={profile(id)} size={26}/>)}</span>{members.length>6&&<small>+{members.length-6}</small>}<small>{members.map(id=>id===me?'you':name(id)).slice(0,3).join(', ')}{members.length>3?` and ${members.length-3} more`:''}</small></button>
+     <MeetingSummary item={{id:group.id,name:group.name}} meeting={group.meeting} canEdit={admin} onEdit={()=>setPicking('meeting')}/>
     </div>
     <div className="section-heading"><h2>shared papers <span>[{tiles.length}]</span></h2>{sharesLoading&&<span className="subtle">loading…</span>}</div>
     {tiles.length?<div className="paper-grid shared-grid">{tiles.map(t=><SharedTile key={t.id} tile={t} me={me} profile={profile} library={library} busy={busy} onView={setViewing} onAdd={onAddPaper} onUnshare={v=>c.setConfirm({title:'Unshare this paper?',body:`Remove your version of “${v.paper?.title}” from “${group.name}”? Members lose access to your notes and PDF for it. Your own library is not affected.`,label:'Unshare',run:async()=>{await unshare(v.group_id,me,v.tile_id);await reloadShares();return 'Removed your copy from the group.';}})} onTakeDown={admin?v=>c.setConfirm({title:'Take down this version?',body:`Remove ${name(v.user_id)}'s version of “${v.paper?.title}” from “${group.name}”? Their own library is not affected.`,label:'Take down',run:()=>unshare(v.group_id,v.user_id,v.tile_id).then(reloadShares)}):null}/>)}</div>
@@ -153,6 +158,8 @@ export function GroupsPage({user,library,onAddPaper,onNewPaper,onLogin,onFriends
   {group&&<button className="fab" aria-label={`Add papers to ${group.name}`} title="Add papers to this group" onClick={()=>setPicking(true)}><Plus size={26}/></button>}
   {picking==='info'&&group&&<Modal title={group.name} wide onClose={()=>setPicking(false)}><div className="modal-body group-info">
    <div className="eyebrow">{members.length} {members.length===1?'member':'members'} · {tiles.length} {tiles.length===1?'paper':'papers'} · you're {roleLabel(me,group.owner_id,roles)}</div>
+   <h3>Meeting time</h3>
+   {group.meeting||admin?<MeetingSummary compact item={{id:group.id,name:group.name}} meeting={group.meeting} canEdit={admin} onEdit={()=>setPicking('meeting')}/>:<p className="muted small">No meeting time set. Admins can add one.</p>}
    <h3>Members</h3>
    <ul className="member-row member-list" aria-label="Members">{[...members].sort((a,b)=>(b===group.owner_id)-(a===group.owner_id)||(roles[b]==='admin')-(roles[a]==='admin')).map(id=>{const may=memberActions({me,ownerId:group.owner_id,roles,target:id}),role=roleLabel(id,group.owner_id,roles);return <li key={id} className={`member-chip ${role}`}><Avatar profile={profile(id)} size={24}/><span>{id===me?'you':name(id)}</span>
       {role!=='member'&&<span className="role-badge" title={role==='owner'?'Owner: created the group; always an admin':'Admin: can add and remove people'}>{role==='owner'?<Crown size={11}/>:<ShieldCheck size={11}/>}{role}</span>}
@@ -167,6 +174,7 @@ export function GroupsPage({user,library,onAddPaper,onNewPaper,onLogin,onFriends
        :<button disabled={busy} onClick={()=>c.setConfirm({title:'Leave group?',body:`Leave “${group.name}”? Papers you shared here are removed from it.`,label:'Leave group',run:()=>removeMember(group.id,me)})}><LogOut size={15}/>Leave group</button>}
      <button onClick={()=>setPicking(false)}>Done</button></div>
   </div></Modal>}
+  {picking==='meeting'&&group&&<MeetingEditor title={`Meeting time for ${group.name}`} meeting={group.meeting} onClose={()=>setPicking(false)} onSave={async m=>{await setGroupMeeting(group.id,m);await c.refresh();onMeetingsChanged?.();}}/>}
   {picking==='invite'&&group&&<InviteDialog kind="group" target={group.id} targetName={group.name} inviterName={displayName(profile(me))} onClose={()=>{setPicking('info');c.refresh();}}/>}
   {picking==='people'&&group&&<FriendPicker title={`Add people to ${group.name}`} what="group" friends={friends} members={members} profile={profile} onClose={()=>setPicking(false)} onAdd={async id=>{await addMember(group.id,id);await c.refresh();}}/>}
   {picking===true&&group&&<AddPapersDialog group={group} library={library} shares={shares} me={me} onChanged={reloadShares} onNew={()=>{setPicking(false);onNewPaper(group.id);}} onClose={()=>setPicking(false)}/>}

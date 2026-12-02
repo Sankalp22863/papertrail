@@ -205,4 +205,17 @@ for i in $(seq 1 30); do psql -h 127.0.0.1 -p "$PORT" -U postgres -tAq -c "set r
 check authenticated $B 20    "at most 20 invites a day"                        "set role postgres; select count(*) from public.invites where inviter='$B';"
 check authenticated $B error "cancelling does not reset the limit"           "select public.cancel_invite((select id from public.invites where inviter='$B' limit 1)); select public.create_invite('y@example.test','friend');"
 check anon ""          error "logged-out visitors cannot accept invites"      "select public.accept_invite('$T1');"
+# Group meeting time.
+check authenticated $(U 8) error "a plain member cannot set the meeting"   "select public.set_group_meeting('$G2','{\"repeat\":\"weekly\",\"weekday\":4,\"time\":\"16:00\",\"tz\":\"America/New_York\"}');"
+P -c "update public.reading_group_members set role='admin' where group_id='$G2' and user_id='$A';" >/dev/null
+check authenticated $A ok    "an admin sets a weekly meeting"             "select public.set_group_meeting('$G2','{\"repeat\":\"weekly\",\"weekday\":4,\"time\":\"16:00\",\"tz\":\"America/New_York\",\"duration\":60,\"link\":\"https://meet.example/x\",\"evil\":\"<script>\"}');"
+check authenticated $(U 8) "16:00|60|" "members read it; unknown fields are dropped" "select (meeting->>'time')||'|'||(meeting->>'duration')||'|'||coalesce(meeting->>'evil','') from public.reading_groups where id='$G2';"
+check authenticated $A error "an unknown time zone is refused"            "select public.set_group_meeting('$G2','{\"repeat\":\"weekly\",\"weekday\":4,\"time\":\"16:00\",\"tz\":\"Mars/Olympus\"}');"
+check authenticated $A error "an impossible time is refused"              "select public.set_group_meeting('$G2','{\"repeat\":\"weekly\",\"weekday\":4,\"time\":\"25:00\",\"tz\":\"UTC\"}');"
+check authenticated $A error "a javascript: link is refused"              "select public.set_group_meeting('$G2','{\"repeat\":\"weekly\",\"weekday\":4,\"time\":\"16:00\",\"tz\":\"UTC\",\"link\":\"javascript:alert(1)\"}');"
+check authenticated $A error "an impossible date is refused"              "select public.set_group_meeting('$G2','{\"repeat\":\"once\",\"date\":\"2026-02-31\",\"time\":\"16:00\",\"tz\":\"UTC\"}');"
+check authenticated $A ok    "a one-time meeting works too"               "select public.set_group_meeting('$G2','{\"repeat\":\"once\",\"date\":\"2026-12-05\",\"time\":\"09:30\",\"tz\":\"Asia/Kolkata\",\"duration\":45}');"
+check authenticated $A ok    "admins can clear it"                        "select public.set_group_meeting('$G2',null);"
+check authenticated $A 0     "and it is gone"                             "select count(*) from public.reading_groups where id='$G2' and meeting is not null;"
+check authenticated $A error "clients cannot write the meeting directly"  "update public.reading_groups set meeting='{}' where id='$G2';"
 echo; [[ $fails == 0 ]] && echo "All RLS checks passed." || { echo "$fails RLS check(s) failed."; exit 1; }

@@ -1,5 +1,5 @@
 import React, {useCallback, useEffect, useRef, useState} from 'react';
-import {FolderKanban, Plus, Trash2, Pencil, Camera, Presentation, FileText, Sheet, HardDrive, Github, FileCode, NotebookPen, BookOpen, Link as LinkIcon, Eye, EyeOff, X, Check, ArrowUpRight, ChevronUp, ChevronDown, History, Users, UserPlus, Share2, Lock, Crown, LogOut, Mail, Settings} from 'lucide-react';
+import {FolderKanban, Plus, Trash2, Pencil, Camera, Presentation, FileText, Sheet, HardDrive, Github, FileCode, NotebookPen, BookOpen, Link as LinkIcon, Eye, EyeOff, X, Check, ArrowUpRight, ChevronUp, ChevronDown, History, Users, UserPlus, Share2, Lock, Crown, LogOut, Mail, Settings, Clock} from 'lucide-react';
 import {Modal, Points} from './ui';
 import {safeUrl, shortAuthors} from './research';
 import {PROJECT_TEMPLATES, SNAPSHOT_SECTIONS, newProject, projectProgress, projectPaperEntries, findInLibrary, mergePaperRefs, toSharedData, sharedData, captureSnapshot, cleanLinks, slidesEmbedUrl, LINK_LABELS} from './projects-core';
@@ -7,6 +7,8 @@ import {cloud} from './storage';
 import {loadSocial, loadSharedProjects, loadSharedProject, createSharedProject, saveSharedProject, deleteSharedProject, addProjectMember, removeProjectMember, GROUPS_SETUP} from './social';
 import {friendLists, displayName} from './social-core';
 import {Avatar, FriendPicker, InviteDialog} from './Groups';
+import {MeetingSummary, MeetingEditor} from './Meeting';
+import {nextMeeting, describeMeeting} from './meeting-core';
 
 const ICONS = {slides: Presentation, doc: FileText, sheet: Sheet, drive: HardDrive, overleaf: FileCode, github: Github, colab: NotebookPen, paper: BookOpen, link: LinkIcon};
 const day = iso => iso ? new Date(iso).toLocaleDateString(undefined, {year: 'numeric', month: 'short', day: 'numeric'}) : '';
@@ -112,6 +114,7 @@ export function ProjectsPage({user, projects: privateProjects, papers, busy: lib
       {projects.length ? <ul className="group-items" role="tablist" aria-orientation="vertical">{projects.map(p => { const g = projectProgress(p); return <li key={p.id}><button role="tab" aria-selected={p.id === active?.id} className={p.id === active?.id ? 'group-item chosen' : 'group-item'} onClick={() => setActiveId(p.id)}>
         <span className="group-item-name">{p.title}</span>
         <span className="project-item-meta"><small>{g.stage} · stage {g.stageIndex + 1}/{g.stageCount}</small><progress aria-label={`${p.title} progress`} max={100} value={g.pct}/><small>{g.pct}%</small></span>
+        {(() => { const start = nextMeeting(p.meeting); return start && <span className="meeting-chip"><Clock size={11}/>{describeMeeting(p.meeting, start)}</span>; })()}
         {p.shared ? <span className="group-item-meta"><span className="stacked">{p.shared.members.slice(0, 4).map(id => <Avatar key={id} profile={profile(id)} size={20}/>)}</span><small><Users size={11}/> shared · {p.shared.members.length}</small></span> : <span className="private-tag"><Lock size={11}/>private</span>}
       </button></li>; })}</ul> : <p className="muted small">No projects yet. Start one from a template.</p>}
       {shared.error && shared.error !== GROUPS_SETUP && <p className="form-error small">Shared projects could not load: {shared.error}</p>}
@@ -123,7 +126,7 @@ export function ProjectsPage({user, projects: privateProjects, papers, busy: lib
         : <>
           <MembersBar project={active} user={user} busy={busy} profile={profile} friends={shared.friends} setupMissing={shared.error === GROUPS_SETUP}
             onShare={() => shareProject(active)} onLogin={onLogin}
-            onSettings={() => setModal({kind: 'settings'})}
+            onSettings={() => setModal({kind: 'settings'})} onMeeting={() => setModal({kind: 'meeting'})}
 />
           <ProjectView key={active.id} project={active} papers={papers} busy={busy} update={fn => update(active, fn)} onOpenPaper={onOpenPaper} onAddPaper={onAddPaper} setModal={setModal} profile={profile} me={user?.id}/>
         </>}
@@ -137,6 +140,8 @@ export function ProjectsPage({user, projects: privateProjects, papers, busy: lib
     {active && modal?.kind === 'deleteSnapshot' && <Modal title="Delete this snapshot?" onClose={() => setModal(null)}><div className="modal-body"><p>Delete the snapshot from {day(modal.snapshot.at)}? This cannot be undone.</p><div className="modal-actions"><button onClick={() => setModal(null)}>Keep snapshot</button><button className="danger" disabled={busy} onClick={async () => closeAfter(await update(active, p => ({...p, snapshots: p.snapshots.filter(s => s.id !== modal.snapshot.id)})))}>Delete snapshot</button></div></div></Modal>}
     {active?.shared && modal?.kind === 'settings' && (() => { const owner = active.shared.ownerId === user?.id, nameOf = id => id === user?.id ? 'you' : displayName(profile(id)); return <Modal title={`${active.title}: settings`} wide onClose={() => setModal(null)}><div className="modal-body group-info">
       <div className="eyebrow">{active.shared.members.length} {active.shared.members.length === 1 ? 'member' : 'members'} · you're {owner ? 'the owner' : 'a member'} · everyone here can edit the project</div>
+      <h3>Meeting time</h3>
+      {active.meeting || owner ? <MeetingSummary compact item={{id: active.id, name: active.title}} meeting={active.meeting} canEdit={owner} onEdit={() => setModal({kind: 'meeting'})}/> : <p className="muted small">No meeting time set. The owner can add one.</p>}
       <h3>Members</h3>
       <ul className="member-row member-list" aria-label="Project members">{[...active.shared.members].sort((a, b) => (b === active.shared.ownerId) - (a === active.shared.ownerId)).map(id => <li key={id} className={id === active.shared.ownerId ? 'member-chip owner' : 'member-chip'}><Avatar profile={profile(id)} size={24}/><span>{nameOf(id)}</span>{id === active.shared.ownerId && <span className="role-badge"><Crown size={11}/>owner</span>}
         {owner && id !== user?.id && <button className="icon-button" aria-label={`Remove ${displayName(profile(id))} from project`} disabled={busy} onClick={() => setModal({kind: 'removeMember', member: id})}><X size={13}/></button>}</li>)}</ul>
@@ -144,6 +149,7 @@ export function ProjectsPage({user, projects: privateProjects, papers, busy: lib
         : <p className="muted small">Only the owner adds or removes people.</p>}
       <div className="modal-actions group-info-actions">{owner ? <button className="danger" disabled={busy} onClick={() => setModal({kind: 'delete'})}><Trash2 size={15}/>Delete project</button> : <button disabled={busy} onClick={() => setModal({kind: 'leave'})}><LogOut size={15}/>Leave project</button>}<button onClick={() => setModal(null)}>Done</button></div>
     </div></Modal>; })()}
+    {active && modal?.kind === 'meeting' && <MeetingEditor title={`Meeting time for ${active.title}`} meeting={active.meeting} onClose={() => setModal(active.shared ? {kind: 'settings'} : null)} onSave={async m => { if (!(await update(active, p => ({...p, meeting: m})))) throw new Error('Could not save the meeting.'); }}/>}
     {active?.shared && modal?.kind === 'invite' && <InviteDialog kind="project" target={active.id} targetName={active.title} inviterName={displayName(profile(user?.id))} onClose={() => { setModal({kind: 'settings'}); reloadShared(); }}/>}
     {active?.shared && modal?.kind === 'people' && <FriendPicker title={`Add people to ${active.title}`} what="project" friends={shared.friends} members={active.shared.members} profile={profile} onClose={() => setModal({kind: 'settings'})} onAdd={async id => { await addProjectMember(active.id, id); await reloadShared(); }}/>}
     {active?.shared && modal?.kind === 'removeMember' && <Modal title="Remove from project?" onClose={() => setModal(null)}><div className="modal-body"><p>Remove {displayName(profile(modal.member))} from “{active.title}”? Their own library is not affected.</p><div className="modal-actions"><button onClick={() => setModal(null)}>Cancel</button><button className="danger" disabled={busy} onClick={async () => closeAfter(await withWork(async () => { await removeProjectMember(active.id, modal.member); await reloadShared(); }))}>Remove</button></div></div></Modal>}
@@ -152,13 +158,14 @@ export function ProjectsPage({user, projects: privateProjects, papers, busy: lib
 }
 
 /** Who is on the project, and the controls to share it, add friends, remove people, or leave. */
-function MembersBar({project, user, busy, setupMissing, profile, onShare, onLogin, onSettings}) {
+function MembersBar({project, user, busy, setupMissing, profile, onShare, onLogin, onSettings, onMeeting}) {
   if (!project.shared) return <div className="members-bar private goal-panel">
     <span><Lock size={14}/> Private project: only you can see it.</span>
     {!cloud ? <small className="muted">Sharing needs an account (see README).</small>
       : !user ? <button disabled={busy} onClick={onLogin}><UserPlus size={14}/>Sign in to share with friends</button>
       : setupMissing ? <small className="muted">Run supabase/groups.sql to share projects.</small>
       : <button className="primary" disabled={busy} onClick={onShare}><Share2 size={14}/>Share with friends</button>}
+    <MeetingSummary item={{id: project.id, name: project.title}} meeting={project.meeting} canEdit onEdit={onMeeting}/>
   </div>;
   const owner = project.shared.ownerId === user?.id, members = project.shared.members;
   const editor = project.shared.updatedBy && profile(project.shared.updatedBy);
@@ -167,6 +174,7 @@ function MembersBar({project, user, busy, setupMissing, profile, onShare, onLogi
     <div className="group-head-top"><div className="eyebrow"><Users size={12}/> shared project · {members.length} {members.length === 1 ? 'member' : 'members'} · everyone here can edit{editor ? ` · last edit by ${nameOf(project.shared.updatedBy)}` : ''}</div>
       <button onClick={onSettings}><Settings size={15}/>Project settings</button></div>
     <button className="member-stack" aria-label={`${members.length} members: open project settings`} onClick={onSettings}><span className="stacked">{members.slice(0, 6).map(id => <Avatar key={id} profile={profile(id)} size={26}/>)}</span>{members.length > 6 && <small>+{members.length - 6}</small>}<small>{members.map(nameOf).slice(0, 3).join(', ')}{members.length > 3 ? ` and ${members.length - 3} more` : ''}</small></button>
+    <MeetingSummary item={{id: project.id, name: project.title}} meeting={project.meeting} canEdit={owner} onEdit={onMeeting}/>
   </div>;
 }
 

@@ -1,4 +1,6 @@
 import {test,expect} from '@playwright/test';
+import {createRequire} from 'module';
+const require=createRequire(import.meta.url);
 // Local mode: projects live in the browser's library, no account needed.
 test('a project runs from a template through its workflow, links, papers, and snapshots',async({page})=>{
  const errors=[];page.on('pageerror',e=>errors.push(e.message));
@@ -137,5 +139,51 @@ test('paper cards show project tags; several projects collapse into a list',asyn
  await expect(page.getByRole('dialog',{name:'Paper notes'}).getByRole('button',{name:/Open project/})).toHaveCount(2);
  await page.getByRole('dialog',{name:'Paper notes'}).getByRole('button',{name:'Open project “Attention costs”'}).click();
  await expect(page.getByRole('heading',{name:'Attention costs'})).toBeVisible();
+ expect(errors).toEqual([]);
+});
+test('a project meeting time shows a clock, exports to a calendar, and reminds 15 minutes ahead',async({page})=>{
+ const errors=[];page.on('pageerror',e=>errors.push(e.message));
+ await page.goto('/');
+ await page.getByRole('button',{name:'Projects',exact:true}).click();
+ await page.getByRole('button',{name:'New project'}).first().click();
+ const create=page.getByRole('dialog',{name:'New project'});
+ await create.getByLabel('Project name').fill('Weekly sync');
+ await create.getByRole('button',{name:'Create project'}).click();
+ // Weekly meeting.
+ await page.getByRole('button',{name:'Set a meeting time'}).click();
+ const editor=page.getByRole('dialog',{name:'Meeting time for Weekly sync'});
+ await editor.getByLabel('Day of the week').selectOption('Thursday');
+ await editor.getByLabel('Start time').fill('16:00');
+ await editor.getByLabel('Meeting link').fill('https://meet.example/abc');
+ await expect(editor).toContainText('Next: Thursdays at 4:00 PM');
+ await editor.getByRole('button',{name:'Save meeting'}).click();
+ const summary=page.getByLabel('Meeting time');
+ await expect(summary).toContainText('Meets Thursdays at 4:00 PM');
+ await expect(summary.getByRole('img',{name:/Meets at Thursdays at 4:00 PM/})).toBeVisible();
+ await expect(summary.getByRole('link',{name:'Join'})).toHaveAttribute('href','https://meet.example/abc');
+ await expect(page.getByRole('tab',{name:/Weekly sync/})).toContainText('Thursdays at 4:00 PM');
+ const download=page.waitForEvent('download');
+ await summary.getByRole('button',{name:'Add to calendar'}).click();
+ const file=await download;
+ expect(file.suggestedFilename()).toBe('Weekly sync.ics');
+ const ics=require('fs').readFileSync(await file.path(),'utf8');
+ expect(ics).toMatch(/RRULE:FREQ=WEEKLY/);expect(ics).toMatch(/TRIGGER:-PT15M/);
+ await page.screenshot({path:'test-results/meeting.png'});
+ // A one-time meeting 10 minutes from now triggers the reminder.
+ const soon=await page.evaluate(()=>{const d=new Date(Date.now()+10*60000),p=n=>String(n).padStart(2,'0');return {date:`${d.getFullYear()}-${p(d.getMonth()+1)}-${p(d.getDate())}`,time:`${p(d.getHours())}:${p(d.getMinutes())}`};});
+ await summary.getByRole('button',{name:'Change'}).click();
+ await editor.getByText('One time',{exact:true}).click();
+ await editor.getByLabel('Meeting date').fill(soon.date);
+ await editor.getByLabel('Start time').fill(soon.time);
+ await editor.getByRole('button',{name:'Save meeting'}).click();
+ const reminder=page.getByRole('status',{name:'Meeting reminder'});
+ await expect(reminder).toContainText(/Weekly sync starts in (9|10|11) min/);
+ await expect(reminder.getByRole('link',{name:'Join'})).toBeVisible();
+ await page.waitForTimeout(400);await page.screenshot({path:'test-results/meeting-reminder.png'});
+ await reminder.getByRole('button',{name:'Dismiss reminder'}).click();
+ // Reminded once: a reload doesn't repeat it.
+ await page.reload();
+ await page.waitForTimeout(500);
+ await expect(page.getByRole('status',{name:'Meeting reminder'})).toHaveCount(0);
  expect(errors).toEqual([]);
 });

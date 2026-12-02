@@ -55,6 +55,10 @@ The application stores one JSON library document per account. Concurrent edits f
 
 Suggested project verification: sign in with two different Google accounts; save a paper and upload a PDF as user A; ensure user B cannot query A's library, read A's file path, create a signed URL for it, or upload into A's folder. Logged-out visitors must not read either library.
 
+## Meeting times and reminders
+
+Groups (set by admins in **Group info**) and projects (set by the owner) can have an optional meeting time: weekly on a day, or once on a date, with a length, time zone, optional meeting link, and note. Everyone sees it in their own time zone next to an analog clock, can **Join** or **Add to calendar** (an `.ics` file that repeats weekly and has a 15-minute alarm), and gets an in-app reminder 15 minutes before while papertrail is open (plus desktop notifications if they allow them). Group meeting times are validated in `supabase/groups.sql`; project meeting times are saved with the project.
+
 ## Email invites
 
 Friends, group admins, and project owners can **Invite by email**. An invite works once, for 7 days, only for the invited address, and accepting it also makes the two people friends (rules in `supabase/groups.sql`; at most 20 invites per person per day). Without the steps below, invites still work: the app offers **Copy invite link** and **Open in email app** instead of sending the email itself.

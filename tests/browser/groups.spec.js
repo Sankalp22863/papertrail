@@ -28,7 +28,7 @@ async function mock(page,shareCalls,rpcCalls=[],{emailWorks=true,pending=[{reque
   if(url.includes('/rest/v1/rpc/set_handle')){rpcCalls.push(['set_handle',route.request().postDataJSON()]);return route.fulfill({json:'reader_one'});}
   if(url.includes('/rest/v1/rpc/share_paper')){shareCalls.push(route.request().postDataJSON());return route.fulfill({json:'t1'});}
   if(url.includes('/storage/v1/object/sign/'))return route.fulfill({json:{signedURL:'/object/sign/papers/ada.pdf?token=signed-for-member'}});
-  if(url.includes('/rest/v1/profiles'))return route.fulfill({json:profiles});
+  if(url.includes('/rest/v1/profiles'))return route.fulfill({json:url.includes('id=eq.')?profiles.filter(p=>url.includes('id=eq.'+p.id)):profiles});
   if(url.includes('/rest/v1/friendships')&&url.includes('status=eq.pending'))return route.fulfill({json:pending});
   if(url.includes('/rest/v1/friendships'))return route.fulfill({json:[{requester:me,addressee:ada,status:'accepted'},{requester:cara,addressee:me,status:'accepted'},...pending,...others.map(id=>({requester:me,addressee:id,status:'accepted'}))]});
   if(url.includes('/rest/v1/rpc/create_invite')){const b=route.request().postDataJSON();rpcCalls.push(['create_invite',b]);return route.fulfill({json:{id:'inv-'+rpcCalls.length,token:'tok-'+rpcCalls.length,email:b.invite_email.toLowerCase(),expires_at:'2026-12-09T00:00:00Z',emailed_at:null}});}
@@ -36,8 +36,9 @@ async function mock(page,shareCalls,rpcCalls=[],{emailWorks=true,pending=[{reque
   if(url.includes('/functions/v1/send-invite')){rpcCalls.push(['send-invite',route.request().postDataJSON()]);return emailWorks?route.fulfill({json:{sent:true}}):route.fulfill({status:503,json:{error:'Email sending is not set up yet.'}});}
   if(url.includes('/rest/v1/invites'))return route.fulfill({json:[]});
   for(const fn of ['add_group_member','remove_friend'])if(url.includes('/rest/v1/rpc/'+fn)){rpcCalls.push([fn,route.request().postDataJSON()]);return route.fulfill({json:null});}
+  if(url.includes('/rest/v1/rpc/set_group_meeting')){rpcCalls.push(['set_group_meeting',route.request().postDataJSON()]);return route.fulfill({json:route.request().postDataJSON().meeting});}
   if(url.includes('/rest/v1/rpc/set_member_role')){rpcCalls.push(['set_member_role',route.request().postDataJSON()]);return route.fulfill({json:null});}
-  if(url.includes('/rest/v1/reading_groups'))return route.fulfill({json:[{id:'g1',name:'Memory club',owner_id:me,created_at:'2026-10-01T00:00:00Z'},{id:'g2',name:"Ada's circle",owner_id:ada,created_at:'2026-10-02T00:00:00Z'}]});
+  if(url.includes('/rest/v1/reading_groups'))return route.fulfill({json:[{id:'g1',name:'Memory club',owner_id:me,created_at:'2026-10-01T00:00:00Z',meeting:{repeat:'once',date:'2030-01-10',time:'16:00',tz:'America/New_York',duration:60,link:'https://meet.example/club',note:'one paper each'}},{id:'g2',name:"Ada's circle",owner_id:ada,created_at:'2026-10-02T00:00:00Z'}]});
   if(url.includes('/rest/v1/reading_group_members'))return route.fulfill({json:[
    ...[me,ada,...others].map(user_id=>({group_id:'g1',user_id,role:user_id===me||user_id===ada?'admin':'member'})),
    {group_id:'g2',user_id:ada,role:'admin'},{group_id:'g2',user_id:me,role:'member'},{group_id:'g2',user_id:bob,role:'member'}]});
@@ -280,7 +281,11 @@ test('new friend requests show a badge, a bell, and a pop-up once',async({page})
 test('the account dialog shows who is signed in and a summary',async({page})=>{
  await mock(page,[]);
  await page.goto('/');
- await page.getByRole('button',{name:/reader/}).last().click();
+ // The sidebar shows the user ID, with the email in smaller text below it.
+ const sidebarAccount=page.locator('.profile');
+ await expect(sidebarAccount.locator('strong')).toHaveText('@reader_0001');
+ await expect(sidebarAccount.locator('small')).toHaveText('reader@example.test');
+ await sidebarAccount.click();
  const dialog=page.getByRole('dialog',{name:'Account'});
  await expect(dialog).toContainText('Reader One');
  await expect(dialog).toContainText('reader@example.test');
@@ -367,4 +372,27 @@ test('opening an invite link signed out keeps it and asks to sign in',async({pag
  await expect(page.getByRole('dialog',{name:'Log in'})).toContainText("You've been invited to papertrail.");
  expect(new URL(page.url()).search).toBe('');
  expect(await page.evaluate(()=>sessionStorage.getItem('papertrail-invite'))).toBe('tok-7');
+});
+test('a group meeting time shows a clock; admins change it in a pop-up',async({page})=>{
+ const calls=[];
+ await mock(page,[],calls);
+ await page.goto('/');
+ await page.getByRole('button',{name:'Groups',exact:true}).click();
+ const summary=page.getByLabel('Meeting time').first();
+ await expect(summary).toContainText('Next meeting Thu, Jan 10');
+ await expect(summary).toContainText('one paper each');
+ await expect(summary.getByRole('link',{name:'Join'})).toHaveAttribute('href','https://meet.example/club');
+ await expect(page.getByRole('tab',{name:/Memory club/})).toContainText('Thu, Jan 10');
+ await summary.getByRole('button',{name:'Change'}).click();
+ const editor=page.getByRole('dialog',{name:'Meeting time for Memory club'});
+ await editor.getByText('Every week',{exact:true}).click();
+ await editor.getByLabel('Day of the week').selectOption('Monday');
+ await editor.getByLabel('Start time').fill('09:30');
+ await editor.getByLabel('Time zone').selectOption('Europe/London');
+ await editor.getByRole('button',{name:'Save meeting'}).click();
+ await expect(editor).toHaveCount(0);
+ expect(calls.find(c=>c[0]==='set_group_meeting')).toEqual(['set_group_meeting',{target:'g1',meeting:{repeat:'weekly',weekday:1,time:'09:30',duration:60,tz:'Europe/London',link:'https://meet.example/club',note:'one paper each'}}]);
+ // Plain members see the meeting but can't change it.
+ await page.getByRole('tab',{name:/Ada's circle/}).click();
+ await expect(page.getByRole('button',{name:'Set a meeting time'})).toHaveCount(0);
 });

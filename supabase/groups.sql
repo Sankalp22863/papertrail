@@ -16,6 +16,7 @@
 --  * Email invites: anyone can invite a friend; group admins invite to their group; project owners
 --    to their shared project. An invite works once, for 7 days, and only for the invited email
 --    address; accepting it also makes the two people friends. At most 20 invites per person per day.
+--  * Groups may have a meeting time (weekly or one-time, in a time zone), set only by admins.
 --  * Every account gets a unique user ID (e.g. ada_4821) that friends can use instead of an email.
 
 create table if not exists public.profiles (
@@ -543,3 +544,38 @@ end $$;
 
 revoke all on function public.create_invite(text, text, uuid), public.cancel_invite(uuid), public.accept_invite(text) from public, anon, authenticated;
 grant execute on function public.create_invite(text, text, uuid), public.cancel_invite(uuid), public.accept_invite(text) to authenticated;
+
+-- ===== Group meeting time (optional) =====
+alter table public.reading_groups add column if not exists meeting jsonb;
+
+-- Admins set or clear the meeting. Only known fields are stored, each checked here.
+create or replace function public.set_group_meeting(target uuid, meeting jsonb) returns jsonb
+language plpgsql security definer set search_path = '' as $$
+declare clean jsonb; rep text; tm text; tz text; dur int; link text; note text;
+begin
+  if not public.is_group_admin(target) then raise exception 'Only group admins can set the meeting time.'; end if;
+  if meeting is null or meeting = 'null'::jsonb then
+    update public.reading_groups set meeting = null where id = target; return null;
+  end if;
+  rep := meeting->>'repeat'; tm := meeting->>'time'; tz := meeting->>'tz';
+  dur := coalesce((meeting->>'duration')::int, 60);
+  link := btrim(coalesce(meeting->>'link', '')); note := left(btrim(coalesce(meeting->>'note', '')), 200);
+  if rep not in ('weekly', 'once') then raise exception 'Choose weekly or one-time.'; end if;
+  if tm !~ '^([01][0-9]|2[0-3]):[0-5][0-9]$' then raise exception 'Choose a start time.'; end if;
+  if tz is null or not exists (select 1 from pg_catalog.pg_timezone_names where name = tz) then raise exception 'Choose a valid time zone.'; end if;
+  if dur < 15 or dur > 480 then raise exception 'Meetings last 15 minutes to 8 hours.'; end if;
+  if link <> '' and (link !~* '^https?://[^[:space:]]+$' or char_length(link) > 500) then raise exception 'The meeting link must start with http:// or https://.'; end if;
+  clean := jsonb_build_object('repeat', rep, 'time', tm, 'tz', tz, 'duration', dur, 'link', link, 'note', note);
+  if rep = 'weekly' then
+    if (meeting->>'weekday') is null or (meeting->>'weekday')::int not between 0 and 6 then raise exception 'Choose a day of the week.'; end if;
+    clean := clean || jsonb_build_object('weekday', (meeting->>'weekday')::int);
+  else
+    if coalesce(meeting->>'date', '') !~ '^[0-9]{4}-[0-9]{2}-[0-9]{2}$' then raise exception 'Choose a date.'; end if;
+    begin perform (meeting->>'date')::date; exception when others then raise exception 'Choose a real date.'; end;
+    clean := clean || jsonb_build_object('date', meeting->>'date');
+  end if;
+  update public.reading_groups set meeting = clean where id = target;
+  return clean;
+end $$;
+revoke all on function public.set_group_meeting(uuid, jsonb) from public, anon, authenticated;
+grant execute on function public.set_group_meeting(uuid, jsonb) to authenticated;

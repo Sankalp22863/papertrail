@@ -19,7 +19,7 @@ export async function loadSocial() {
   const [profiles, friendships, groups, members] = await Promise.all([
     cloud.from('profiles').select('id,email,display_name,avatar_url,handle'),
     cloud.from('friendships').select('requester,addressee,status,created_at'),
-    cloud.from('reading_groups').select('id,name,owner_id,created_at').order('created_at'),
+    cloud.from('reading_groups').select('id,name,owner_id,created_at,meeting').order('created_at'),
     cloud.from('reading_group_members').select('group_id,user_id,role,joined_at').order('joined_at'),
   ].map(p => p.then(check)));
   return {profiles: list(profiles), friendships: list(friendships), groups: list(groups), members: list(members)};
@@ -124,3 +124,10 @@ export async function emailInvite(id) {
   } catch { return 'Email sending is not available right now.'; }
 }
 export const inviteLink = token => `${location.origin}${location.pathname}?invite=${encodeURIComponent(token)}`;
+
+// Group meeting times (see supabase/groups.sql).
+export async function setGroupMeeting(groupId, meeting) { return check(await cloud.rpc('set_group_meeting', {target: groupId, meeting})); }
+/** Groups I'm in that have a meeting time, for reminders. */
+export async function loadGroupMeetings() { return list(check(await cloud.from('reading_groups').select('id,name,meeting').not('meeting', 'is', null))); }
+/** My own profile row (user ID, name, photo), for the sidebar. */
+export async function loadMyProfile(id) { return check(await cloud.from('profiles').select('handle,display_name,avatar_url').eq('id', id).maybeSingle()); }
