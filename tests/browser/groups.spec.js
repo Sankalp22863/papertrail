@@ -430,6 +430,10 @@ test('groups suggest library papers to share by abstract similarity',async({page
  await expect(ideas).toHaveCount(1);
  await expect(ideas.first()).toContainText('Tensor Compilers for Sparse Workloads');
  await expect(ideas.first()).toContainText('% match');
+ // Match % and terms sit on their own line, below the title.
+ const [t,m]=await Promise.all([ideas.first().locator('strong').boundingBox(),ideas.first().locator('small').boundingBox()]);
+ expect(m.y).toBeGreaterThanOrEqual(t.y+t.height-1);
+ await page.screenshot({path:'test-results/group-suggest.png'});
  // "Share…" opens the usual share pop-up with its checklist.
  await ideas.first().getByRole('button',{name:'Share Tensor Compilers for Sparse Workloads…'}).click();
  const dialog=page.getByRole('dialog',{name:'Share with a group'});

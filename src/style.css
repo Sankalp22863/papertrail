@@ -967,3 +967,5 @@ input[type=file]::file-selector-button { font: inherit; background: var(--panel-
 .paper-checklist .picker-row > span:not(.match-tag) { flex: 1 }
 .paper-checklist .match-tag { display: inline-block; flex: none; align-self: center; margin-left: 8px }
 .modal-body label.picker-row > span.match-tag { display: inline-block; flex: none; align-self: center; margin-left: 8px }
+.goal-suggest-title { display: flex; flex-direction: column; align-items: flex-start; gap: 3px }
+.goal-suggest-title > small { display: block }
