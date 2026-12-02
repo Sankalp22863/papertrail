@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- **Mind map:** a new page that shows your topics as circles (size = papers, inner arc = share read), linked by lines when papers share them (thicker = more papers). The circles drift and jiggle; drag them around, hover to light up a topic's neighbors, click to open the topic in the library. "Show papers" adds each paper as a small dot attached to its topics; "Shake it" scatters everything; "Hold still" stops the motion (and it starts still if your system asks for reduced motion).
+- Friend profiles say "New friends" instead of "Friends for today".
 - **Friend profiles:** click a friend's name to see their reading profile: papers, read, reading, to read, and read this month; a reading streak; top topics as bars (with topics in common with you ticked); how long you've been friends; groups you share; a playful reader rank; and a fun fact (with "Another one"). Only counts and topics are shown, never titles, notes, or PDFs. "Show my reading stats to friends" hides yours; "Preview my profile" shows what friends see.
 - **Find people as you type:** the Friends page searches user IDs and names from 2 letters (like GitHub's user search) and adds, accepts, or shows "Friends" / "Requested" right in the results. A full email address still works. Search never shows or matches emails.
 - **Dark and light mode:** a sun/moon button in the top bar. papertrail stays dark until you pick light, and remembers your choice on this device.

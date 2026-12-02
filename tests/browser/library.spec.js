@@ -155,3 +155,31 @@ test('the top bar switches between dark and light mode, and remembers it',async(
   await expect(root).toHaveAttribute('data-theme','dark');
   await page.screenshot({path:'test-results/dark-mode.png'});
 });
+test('the mind map shows topics as linked circles; clicking one opens it in the library',async({page})=>{
+  const errors=[];page.on('pageerror',e=>errors.push(e.message));
+  await page.goto('/');
+  await page.getByRole('button',{name:'Mind map',exact:true}).click();
+  const map=page.getByRole('img',{name:'Mind map of your topics'});
+  await expect(map.locator('.mm-node.topic')).toHaveCount(7);
+  await expect(map.locator('.mm-link.topic').first()).toBeAttached();
+  const memory=page.getByRole('button',{name:/^Memory systems: 3 papers, 1 read/});
+  const before=await memory.getAttribute('transform');
+  await page.waitForTimeout(700);
+  expect(await memory.getAttribute('transform')).not.toBe(before); // it jiggles
+  await memory.hover({force:true}); // it never sits still, so skip waiting for it to
+  await expect(page.locator('.mindmap-card')).toContainText('Linked to');
+  await page.screenshot({path:'test-results/mindmap-dark.png'});
+  await page.getByLabel('Show papers').check();
+  await expect(map.locator('.mm-node.paper')).toHaveCount(6);
+  await page.getByRole('button',{name:'Shake it'}).click();
+  await page.getByRole('button',{name:'Hold still'}).click();
+  await page.getByRole('button',{name:'Switch to light mode'}).click();
+  await page.waitForTimeout(600);
+  await page.screenshot({path:'test-results/mindmap-light.png'});
+  await page.getByLabel('Show papers').uncheck();
+  await page.getByRole('button',{name:/^Compilers: 1 paper/}).focus();
+  await page.keyboard.press('Enter');
+  await expect(page.getByLabel('Filter topics')).toHaveValue('Compilers');
+  await expect(page.locator('.paper-card')).toHaveCount(1);
+  expect(errors).toEqual([]);
+});

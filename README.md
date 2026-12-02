@@ -55,6 +55,10 @@ The application stores one JSON library document per account. Concurrent edits f
 
 Suggested project verification: sign in with two different Google accounts; save a paper and upload a PDF as user A; ensure user B cannot query A's library, read A's file path, create a signed URL for it, or upload into A's folder. Logged-out visitors must not read either library.
 
+## Mind map
+
+**Mind map** draws your library's topics as circles linked by the papers they share, using a small physics simulation (`src/mindmap-core.js`, no extra libraries). Drag circles, hover for neighbors, click to open a topic in the library, or turn on **Show papers**. Motion stops with **Hold still**, and is off by default when the system asks for reduced motion.
+
 ## Friend profiles, people search, and themes
 
 Click a friend's name on the Friends page to see their reading profile: counts (papers, read, reading, to read, read this month), a reading streak, top topics, topics in common, how long you've been friends, and a fun fact. `friend_profile` in `supabase/groups.sql` computes it from the friend's library on request and returns counts and topic names only, never titles, notes, or PDFs. Only accepted friends can call it (not pending requests or people who only share a group or project), and anyone can hide theirs with **Show my reading stats to friends**.

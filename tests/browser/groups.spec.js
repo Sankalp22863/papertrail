@@ -222,6 +222,16 @@ test('your user ID is shown and people can be found by searching, like GitHub',a
  await page.screenshot({path:'test-results/user-id.png'});
  expect(calls).toEqual([['request_friend',{target:'dee_dram'}],['request_friend',{target:'friend@example.test'}],['set_handle',{wanted:'reader_one'}]]);
 });
+test('a friendship made today reads "New friends"',async({page})=>{
+ await mock(page,[]);
+ await page.route(base+'/rest/v1/rpc/friend_profile',route=>route.fulfill({json:{hidden:false,since:new Date().toISOString(),papers:1,read:0,reading:0,to_read:1,topics:[]}}));
+ await page.goto('/');
+ await page.getByRole('button',{name:/^Friends/}).click();
+ await page.getByRole('button',{name:"View Ada Lovelace's profile"}).click();
+ const since=page.locator('.friend-since');
+ await expect(since).toContainText('New friends');
+ await expect(since).not.toContainText('Friends for');
+});
 test('before groups.sql is re-run, exact user IDs can still be added',async({page})=>{
  const calls=[];
  await mock(page,[],calls);

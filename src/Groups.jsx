@@ -112,7 +112,7 @@ function FriendProfile({c,id,library=[],onClose}){
  const max=Math.max(1,...(stats?.topics||[]).map(t=>t.papers));
  return <Modal title={mine?'Your profile, as friends see it':`${displayName(p)}'s profile`} onClose={onClose}><div className="modal-body friend-profile">
   <div className="account-head"><Avatar profile={p} id={id} size={64}/><div><strong>{displayName(p)}</strong><span>{p.handle?`@${p.handle}`:''}</span>{stats&&!stats.hidden&&<span className="reader-title"><Sparkles size={12}/>{readerTitle(stats.read)}</span>}</div></div>
-  {!mine&&stats?.since&&<p className="friend-since"><CalendarHeart size={15}/>Friends for <b>{friendshipAge(stats.since,now)}</b><span className="muted"> · since {long(stats.since)}</span></p>}
+  {!mine&&stats?.since&&<p className="friend-since"><CalendarHeart size={15}/>{friendshipAge(stats.since,now)==='today'?<b>New friends</b>:<>Friends for <b>{friendshipAge(stats.since,now)}</b></>}<span className="muted"> · since {long(stats.since)}</span></p>}
   {error&&<div className="alert error" role="alert">{error}</div>}
   {!stats&&!error&&<p className="muted">Loading profile…</p>}
   {stats?.hidden&&<div className="empty small-empty"><Lock/><p>{mine?'Your reading stats are hidden from friends.':`${first} keeps their reading stats private.`}</p></div>}
