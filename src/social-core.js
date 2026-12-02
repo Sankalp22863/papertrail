@@ -1,29 +1,31 @@
 // Pure helpers for friends and reading groups (no network), shared by the app and tests.
-import {paperKeys} from './ratings-core.js';
+import {paperKeys, cleanRatings} from './ratings-core.js';
 
 /** The most people who can share one paper in one group (also enforced in supabase/groups.sql). */
 export const MAX_SHARERS = 10;
 
-// The summary fields always shared. Personal notes and the annotated PDF are shared when ticked
-// (both are by default); star ratings never leave the private library.
+// The summary fields always shared. Personal notes, the annotated PDF, and star ratings are shared
+// when ticked (all are by default).
 const LIMITS = {title: 300, authors: 500, year: 10, venue: 120, url: 500, status: 20, takeaway: 1000, methods: 1500, findings: 1500, limitations: 1500, nextSteps: 1500, abstract: 2500};
 export const SHARED_FIELDS = Object.keys(LIMITS);
 
 /** Share everything unless the sharer unticks something. */
-export const SHARE_ALL = Object.freeze({notes: true, pdf: true});
+export const SHARE_ALL = Object.freeze({notes: true, pdf: true, ratings: true});
 /** A PDF a group can open: only cloud uploads (local-browser PDFs can't be shared). */
 export const sharablePdf = paper => paper?.file && !paper.file.local && paper.file.id ? paper.file : null;
-/** What the sharer chose for a stored share. Shares made before the choice existed now share everything. */
+/** What the sharer chose for a stored share. Choices that didn't exist yet when it was shared default to on. */
 export function includeOf(snapshot) {
   const inc = snapshot?.include;
-  return inc ? {notes: !!inc.notes, pdf: !!inc.pdf} : {...SHARE_ALL};
+  if (!inc) return {...SHARE_ALL};
+  return {notes: !!inc.notes, pdf: !!inc.pdf, ratings: inc.ratings === undefined ? true : !!inc.ratings};
 }
 /** What a group sees of a library paper. */
 export function shareSnapshot(paper = {}, include = SHARE_ALL) {
   const out = {};
   for (const [key, max] of Object.entries(LIMITS)) out[key] = String(paper[key] ?? '').trim().slice(0, max);
   out.topics = (paper.groups || []).map(g => String(g).trim().slice(0, 60)).filter(Boolean).slice(0, 12);
-  out.include = {notes: !!include.notes, pdf: !!include.pdf};
+  out.include = {notes: !!include.notes, pdf: !!include.pdf, ratings: !!include.ratings};
+  if (include.ratings) out.ratings = cleanRatings(paper.ratings, paper.groups || []);
   if (include.notes) out.notes = String(paper.notes ?? '').trim().slice(0, 8000);
   const pdf = include.pdf && sharablePdf(paper);
   if (pdf) out.pdf = {path: String(pdf.id), name: String(pdf.name || 'annotated.pdf').slice(0, 200)};
@@ -37,7 +39,24 @@ export function sameSnapshot(stored = {}, paper) {
   const fresh = shareSnapshot(paper, includeOf(stored));
   const same = (a, b) => JSON.stringify(a ?? null) === JSON.stringify(b ?? null);
   return [...SHARED_FIELDS, 'notes'].every(k => (stored?.[k] ?? '') === (fresh[k] ?? '')) && same(stored?.topics || [], fresh.topics)
-    && same(stored?.include, fresh.include) && same(stored?.pdf && {path: stored.pdf.path, name: stored.pdf.name}, fresh.pdf);
+    && same(stored?.include, fresh.include) && same(stored?.pdf && {path: stored.pdf.path, name: stored.pdf.name}, fresh.pdf)
+    && same(sortedEntries(stored?.ratings), sortedEntries(fresh.ratings));
+}
+const sortedEntries = obj => obj ? Object.entries(obj).sort(([a], [b]) => a.localeCompare(b)) : null;
+/**
+ * The group's view of a paper's relevance: per topic, the average of every shared rating
+ * (topics match case-insensitively). Highest first.
+ */
+export function groupRatings(versions) {
+  const topics = new Map();
+  for (const v of versions) for (const [topic, stars] of Object.entries(v.paper?.ratings || {})) {
+    const n = Number(stars);
+    if (!(n >= 1 && n <= 5)) continue;
+    const key = topic.trim().toLowerCase(), t = topics.get(key) || {category: topic.trim(), sum: 0, count: 0};
+    t.sum += n; t.count += 1; topics.set(key, t);
+  }
+  return [...topics.values()].map(t => ({category: t.category, avg: Math.round(t.sum / t.count * 10) / 10, count: t.count}))
+    .sort((a, b) => b.avg - a.avg || b.count - a.count || a.category.localeCompare(b.category));
 }
 /** Which of my shares to refresh or remove after the library changed. */
 export function shareChanges(rows, papers) {

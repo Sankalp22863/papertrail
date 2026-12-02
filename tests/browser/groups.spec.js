@@ -14,8 +14,8 @@ const mine={id:'lib-1',title:'Efficient Memory Systems for Training',url:'https:
 const profiles=[{id:me,email:'reader@example.test',display_name:'Reader One',avatar_url:'',handle:'reader_0001'},{id:ada,email:'ada@example.test',display_name:'Ada Lovelace',avatar_url:'',handle:'ada_lovelace'},{id:bob,email:'bob@example.test',display_name:'Bob Byte',avatar_url:'',handle:'bob_byte'},{id:cara,email:'cara@example.test',display_name:'Cara Cache',avatar_url:'',handle:'cara_c'},...others.map((id,i)=>({id,email:`u${i}@example.test`,display_name:`Reader ${i+2}`,avatar_url:''}))];
 const snap=(p,extra={})=>({title:p.title,authors:p.authors||'',year:p.year||'',venue:p.venue||'',url:p.url||'',status:p.status||'To read',takeaway:'',methods:'',findings:'',limitations:'',nextSteps:'',abstract:'',topics:[],...extra});
 const shares=[
- {group_id:'g1',user_id:me,tile_id:'t1',paper_id:'lib-1',paper_keys:['doi:10.1145/3000001'],paper:snap(mine,{takeaway:'My takeaway.'}),shared_at:'2026-11-01T00:00:00Z'},
- {group_id:'g1',user_id:ada,tile_id:'t1',paper_id:'a-1',paper_keys:['doi:10.1145/3000001'],paper:snap(mine,{takeaway:'Ada thinks the bandwidth model is the key idea.',status:'Reading',notes:'Ada: check Table 3 against our numbers.',pdf:{path:'22222222-2222-4222-8222-222222222222/ada.pdf',name:'ada.pdf'},include:{notes:true,pdf:true}}),shared_at:'2026-11-02T00:00:00Z'},
+ {group_id:'g1',user_id:me,tile_id:'t1',paper_id:'lib-1',paper_keys:['doi:10.1145/3000001'],paper:snap(mine,{takeaway:'My takeaway.',ratings:{Memory:5}}),shared_at:'2026-11-01T00:00:00Z'},
+ {group_id:'g1',user_id:ada,tile_id:'t1',paper_id:'a-1',paper_keys:['doi:10.1145/3000001'],paper:snap(mine,{takeaway:'Ada thinks the bandwidth model is the key idea.',status:'Reading',notes:'Ada: check Table 3 against our numbers.',ratings:{memory:4,Compilers:2},pdf:{path:'22222222-2222-4222-8222-222222222222/ada.pdf',name:'ada.pdf'},include:{notes:true,pdf:true}}),shared_at:'2026-11-02T00:00:00Z'},
  ...others.map((id,i)=>({group_id:'g1',user_id:id,tile_id:'t1',paper_id:'o'+i,paper_keys:['doi:10.1145/3000001'],paper:snap(mine,{takeaway:`Reader ${i+2} notes.`}),shared_at:`2026-11-0${i+3>9?9:i+3}T00:00:00Z`})),
  {group_id:'g1',user_id:ada,tile_id:'t2',paper_id:'a-2',paper_keys:['arxiv:2205.14135'],paper:snap({title:'FlashAttention: Fast and Memory-Efficient Exact Attention',url:'https://arxiv.org/abs/2205.14135',year:'2022',venue:'NeurIPS'},{takeaway:'Tiling beats HBM traffic.',topics:['Memory systems']}),shared_at:'2026-11-20T00:00:00Z'},
 ];
@@ -64,6 +64,10 @@ test('group tiles show each sharer as a circle; picking one shows their version'
  expect(await strip.evaluate(el=>getComputedStyle(el).overflowX)).toBe('auto');
  expect(await strip.evaluate(el=>el.scrollWidth>el.clientWidth)).toBe(true);
  await expect(tile.getByText('My takeaway.')).toBeVisible();
+ // Ratings from everyone who shared them are averaged per topic (Memory: 5 and 4).
+ const avg=tile.getByLabel('Group ratings');
+ await expect(avg).toContainText('Memory4.5(2)');
+ await expect(avg).toContainText('Compilers2.0(1)');
  await expect(tile.getByRole('button',{name:'Unshare'})).toBeVisible();
  await expect(tile.getByText('in your library')).toBeVisible();
  await strip.getByRole('tab',{name:"Ada Lovelace's version"}).click();
@@ -90,6 +94,7 @@ test('sharing asks what to include: annotated PDF and notes are ticked by defaul
  const dialog=page.getByRole('dialog',{name:'Share with a group'});
  await expect(dialog.getByRole('checkbox',{name:/Annotated PDF/})).toBeChecked();
  await expect(dialog.getByRole('checkbox',{name:/Personal notes/})).toBeChecked();
+ await expect(dialog.getByRole('checkbox',{name:/Star ratings/})).toBeChecked();
  await page.screenshot({path:'test-results/share-options.png'});
  await expect(dialog).toContainText('not shared here yet');
  await dialog.getByRole('button',{name:'Share to Memory club'}).click();
@@ -98,7 +103,7 @@ test('sharing asks what to include: annotated PDF and notes are ticked by defaul
  expect(calls[0].target).toBe('g1');
  expect(calls[0].keys).toEqual(['doi:10.1145/3000001','title:efficient memory systems for training']);
  expect(calls[0].snapshot).toMatchObject({takeaway:'My takeaway.',notes:'PRIVATE NOTE',pdf:{path:'11111111-1111-4111-8111-111111111111/annotated.pdf',name:'annotated.pdf'},include:{notes:true,pdf:true}});
- expect(calls[0].snapshot).not.toHaveProperty('ratings');
+ expect(calls[0].snapshot).toMatchObject({ratings:{Memory:5},include:{ratings:true}});
  // Unticking notes offers to update what that group already has.
  await dialog.getByRole('checkbox',{name:/Personal notes/}).uncheck();
  await dialog.getByRole('button',{name:'Update what is shared with Memory club'}).click();
@@ -119,6 +124,8 @@ test("a friend's version shows their notes and opens their annotated PDF",async(
  const version=page.getByRole('dialog',{name:"Ada Lovelace's version"});
  await expect(version).toContainText("Ada Lovelace's reading notes");
  await expect(version).toContainText('Ada: check Table 3 against our numbers.');
+ await expect(version).toContainText("Ada Lovelace's relevance ratings");
+ await expect(version).toContainText('Compilers2/5');
  const popup=page.waitForEvent('popup');
  const signRequest=page.waitForRequest(r=>r.url().includes('/storage/v1/object/sign/'));
  await version.getByRole('button',{name:'Open annotated PDF'}).click();
