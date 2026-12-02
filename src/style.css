@@ -801,3 +801,14 @@ input[type=file]::file-selector-button { font: inherit; background: var(--panel-
 .shared-notes p { border-left: 2px solid var(--amber); padding-left: 10px }
 .group-ratings { display: flex; flex-direction: column; gap: 4px; margin: -4px 0 12px; padding: 8px 10px; border: 1px solid var(--border); background: var(--panel-2) }
 .group-ratings .community-row small { color: var(--faint) }
+/* Status dropdown in paper details */
+.status-select { position: relative; padding: 0 6px 0 7px; cursor: pointer }
+.status-select select { appearance: none; -webkit-appearance: none; border: 0; background: transparent; color: inherit; font: inherit; font-size: 11px; padding: 3px 14px 3px 0; cursor: pointer }
+.status-select select:focus { outline: 0 }
+.status-select:focus-within { outline: 1px solid var(--accent); outline-offset: 1px }
+.status-select svg { position: absolute; right: 5px; pointer-events: none }
+.status-select select option { background: var(--panel); color: var(--fg) }
+.status.reading i, .status.to-read i, .status.read i { flex: none }
+.modal-body label.status-select { display: inline-flex; align-items: center; gap: 6px; margin: 0; font-size: 11px }
+.modal-body label.status-select select { display: inline-block; width: auto; margin: 0; border: 0; background: transparent; color: inherit; padding: 3px 16px 3px 0; min-height: 0; box-shadow: none }
+.tags:has(.status-select) { align-items: center }

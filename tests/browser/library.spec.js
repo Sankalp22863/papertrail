@@ -16,8 +16,13 @@ test('paper, annotation, grouping, goal and deletion persist correctly',async({p
   const popupPromise=page.waitForEvent('popup');
   await page.getByRole('button',{name:'Open annotated PDF'}).click();
   const popup=await popupPromise;await popup.close();
-  await page.getByRole('button',{name:'Mark read',exact:true}).click();
-  await expect(page.getByRole('button',{name:'Mark read',exact:true})).toBeDisabled();
+  const status=page.getByRole('combobox',{name:'Reading status'});
+  await expect(status).toHaveValue('To read');
+  await status.selectOption('Reading');
+  await expect(status).toHaveValue('Reading');
+  await status.selectOption('Read');
+  await expect(status).toHaveValue('Read');
+  await page.screenshot({path:'test-results/status-dropdown.png'});
   await page.getByRole('button',{name:'Close dialog'}).click();
   await page.reload();
   await page.getByRole('textbox',{name:'Search library'}).fill('Memory bandwidth for efficient accelerators');
