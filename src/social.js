@@ -1,6 +1,6 @@
 // Friends and reading groups in Supabase (see supabase/groups.sql).
 import {cloud} from './storage';
-import {shareSnapshot, shareKeys, shareChanges} from './social-core';
+import {shareSnapshot, shareKeys, shareChanges, SHARE_ALL} from './social-core';
 
 export const GROUPS_SETUP = 'Groups are not set up yet: run supabase/groups.sql once in your Supabase SQL editor.';
 function friendly(error) {
@@ -56,12 +56,13 @@ export async function sharesOf(paper) {
   if (!keys.length) return [];
   // Quote each key: DOIs may contain commas, quotes, or braces that would break a bare array literal.
   const literal = `{${keys.map(k => `"${k.replace(/["\\]/g, '\\$&')}"`).join(',')}}`;
-  return list(check(await cloud.from('group_shares').select('group_id,user_id,tile_id,paper_id').filter('paper_keys', 'ov', literal)));
+  return list(check(await cloud.from('group_shares').select('group_id,user_id,tile_id,paper_id,include:paper->include').filter('paper_keys', 'ov', literal)));
 }
-export async function sharePaper(groupId, paper) {
+/** Share (or re-share) a paper; `include` says whether notes and the annotated PDF go too. */
+export async function sharePaper(groupId, paper, include = SHARE_ALL) {
   const keys = shareKeys(paper);
   if (!keys.length) throw new Error('Add a DOI, arXiv link, or a longer title before sharing this paper.');
-  return check(await cloud.rpc('share_paper', {target: groupId, library_paper_id: String(paper.id), keys, snapshot: shareSnapshot(paper)}));
+  return check(await cloud.rpc('share_paper', {target: groupId, library_paper_id: String(paper.id), keys, snapshot: shareSnapshot(paper, include)}));
 }
 export async function unshare(groupId, userId, tileId) {
   check(await cloud.from('group_shares').delete().eq('group_id', groupId).eq('user_id', userId).eq('tile_id', tileId));
@@ -71,7 +72,7 @@ export async function syncShares(papers, user) {
   const mine = list(check(await cloud.from('group_shares').select('group_id,tile_id,paper_id,paper_keys,paper').eq('user_id', user.id)));
   const {remove, update} = shareChanges(mine, papers);
   for (const row of remove) await unshare(row.group_id, user.id, row.tile_id);
-  for (const {row, paper} of update) await sharePaper(row.group_id, paper);
+  for (const {row, paper, include} of update) await sharePaper(row.group_id, paper, include);
   return remove.length + update.length;
 }
 

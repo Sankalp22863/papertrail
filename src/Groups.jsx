@@ -1,9 +1,10 @@
 import React, {useCallback, useEffect, useRef, useState} from 'react';
-import {Users, UserPlus, Check, X, Plus, Trash2, LogOut, Share2, ArrowUpRight, RefreshCw, BookOpen, Crown, Search, FilePlus, ShieldCheck, ShieldPlus, ShieldMinus} from 'lucide-react';
+import {Users, UserPlus, Check, X, Plus, Trash2, LogOut, Share2, ArrowUpRight, RefreshCw, BookOpen, Crown, Search, FilePlus, FileText, NotebookPen, ShieldCheck, ShieldPlus, ShieldMinus} from 'lucide-react';
 import {Modal, Points} from './ui';
+import {pdfUrl} from './storage';
 import {safeUrl, shortAuthors} from './research';
 import {loadSocial, setMemberRole, setHandle, syncProfile, requestFriend, respondFriend, removeFriend, cancelRequest, createGroup, deleteGroup, addMember, removeMember, loadShares, sharesOf, sharePaper, unshare, GROUPS_SETUP} from './social';
-import {MAX_SHARERS, memberActions, roleLabel, buildTiles, inLibrary, friendLists, handleProblem, cleanHandle, displayName, initials, avatarColor, avatarUrl, shareKeys} from './social-core';
+import {MAX_SHARERS, SHARE_ALL, includeOf, sharablePdf, memberActions, roleLabel, buildTiles, inLibrary, friendLists, handleProblem, cleanHandle, displayName, initials, avatarColor, avatarUrl, shareKeys} from './social-core';
 
 /** A round photo (or initials) for one reader. */
 export function Avatar({profile,id,size=30,title}){
@@ -163,17 +164,17 @@ export function GroupsPage({user,library,onAddPaper,onNewPaper,onLogin,onFriends
 
 /** Share papers from my library into one group, or add a new paper and share it. */
 function AddPapersDialog({group,library,shares,me,onChanged,onNew,onClose}){
- const [query,setQuery]=useState(''),[busyId,setBusyId]=useState(''),[error,setError]=useState('');
+ const [query,setQuery]=useState(''),[busyId,setBusyId]=useState(''),[error,setError]=useState(''),[include,setInclude]=useState({...SHARE_ALL});
  const mine=new Map(shares.filter(s=>s.user_id===me).map(s=>[s.paper_id,s]));
  const q=query.trim().toLowerCase();
  const papers=library.filter(p=>!p.sample&&(!q||[p.title,p.authors,p.venue,...(p.groups||[])].join(' ').toLowerCase().includes(q)))
   .sort((a,b)=>mine.has(String(b.id))-mine.has(String(a.id))||String(b.addedAt).localeCompare(String(a.addedAt)));
- async function toggle(p){const row=mine.get(String(p.id));setBusyId(p.id);setError('');try{if(row)await unshare(group.id,me,row.tile_id);else await sharePaper(group.id,p);await onChanged();}catch(e){setError(e.message);}finally{setBusyId('');}}
+ async function toggle(p){const row=mine.get(String(p.id));setBusyId(p.id);setError('');try{if(row)await unshare(group.id,me,row.tile_id);else await sharePaper(group.id,p,include);await onChanged();}catch(e){setError(e.message);}finally{setBusyId('');}}
  return <Modal title={`Add papers to ${group.name}`} wide onClose={onClose}><div className="modal-body">
   <div className="picker-top"><label className="search"><Search size={16}/><input aria-label="Search your library" placeholder="search your library…" value={query} onChange={e=>setQuery(e.target.value)} autoFocus/></label><button className="primary" onClick={onNew}><FilePlus size={15}/>New paper</button></div>
-  <p className="muted small">Shares the title, links, status, takeaway, and summary sections. Your notes, ratings, and PDFs stay private.</p>
+  <ShareOptions value={include} onChange={setInclude} note="Applies to papers you share below. The summary is always shared; star ratings stay private. Papers without an uploaded PDF share notes only."/>
   {error&&<div className="alert error" role="alert">{error}</div>}
-  {papers.length?<ul className="share-list">{papers.map(p=>{const row=mine.get(String(p.id)),ok=shareKeys(p).length>0;return <li key={p.id}><span><strong>{p.title||'Untitled'}</strong><small>{[p.venue,p.year,p.status].filter(Boolean).join(' · ')}{!ok&&' · add a DOI, arXiv link, or longer title to share'}</small></span>
+  {papers.length?<ul className="share-list">{papers.map(p=>{const row=mine.get(String(p.id)),ok=shareKeys(p).length>0;return <li key={p.id}><span><strong>{p.title||'Untitled'}</strong><small>{[p.venue,p.year,p.status,row&&`shared ${includeText(includeOf({include:row.paper?.include}))}`,!row&&!sharablePdf(p)&&'no PDF'].filter(Boolean).join(' · ')}{!ok&&' · add a DOI, arXiv link, or longer title to share'}</small></span>
    <button className={row?'':'primary'} disabled={!!busyId||!ok} aria-label={`${row?'Unshare':'Share'} ${p.title}`} onClick={()=>toggle(p)}>{busyId===p.id?'Saving…':row?<><Check size={14}/>Shared</>:<><Share2 size={14}/>Share</>}</button></li>;})}</ul>
   :<p className="muted">{library.some(p=>!p.sample)?'No papers match.':'Your library has no papers yet.'} Use “New paper” to add one and share it here.</p>}
   <div className="modal-actions"><button onClick={onClose}>Done</button></div>
@@ -191,40 +192,67 @@ function SharedTile({tile,me,profile,library,busy,onView,onAdd,onUnshare,onTakeD
   <h3>{p.title}</h3>
   <p className="shared-by">{v.user_id===me?'your version':`${displayName(profile(v.user_id))}'s version`} · {p.status||'To read'} · {when(v.shared_at)}</p>
   <p className="shared-takeaway">{p.takeaway||<span className="muted">No takeaway in this version.</span>}</p>
+  {(p.pdf||p.notes)&&<div className="shared-extras">{p.pdf&&<span><FileText size={12}/>annotated PDF</span>}{p.notes&&<span><NotebookPen size={12}/>notes</span>}</div>}
   <div className="shared-actions"><button onClick={()=>onView(v)}>Read version</button>{owned?<span className="in-library"><Check size={13}/>in your library</span>:<button disabled={busy} onClick={()=>onAdd(p)}><Plus size={14}/>Add to my library</button>}{v.user_id===me&&<button className="danger" disabled={busy} onClick={()=>onUnshare(v)}>Unshare</button>}{v.user_id!==me&&onTakeDown&&<button className="danger" disabled={busy} title="Admins can remove versions from the group" onClick={()=>onTakeDown(v)}>Take down</button>}</div>
  </article>;
 }
 
 function VersionModal({version,profile,mine,onClose}){
  const p=version.paper||{};
+ const [pdfError,setPdfError]=useState(''),[opening,setOpening]=useState(false);
+ // Members get a short-lived signed link; storage rules allow it only while the PDF is shared with their group.
+ async function openPdf(){setOpening(true);setPdfError('');try{const url=await pdfUrl({id:p.pdf.path,local:false});const a=document.createElement('a');a.href=url;a.target='_blank';a.rel='noopener noreferrer';a.click();}catch(e){setPdfError(e.message||'Could not open the PDF.');}finally{setOpening(false);}}
  return <Modal title={mine?'Your shared version':`${displayName(profile)}'s version`} wide onClose={onClose}><div className="modal-body detail">
   <div className="version-by"><Avatar profile={profile} id={version.user_id} size={36}/><span><strong>{mine?'You':displayName(profile)}</strong><small>shared {when(version.shared_at)} · {p.status||'To read'}</small></span></div>
   <div className="paper-meta">{p.venue} · {p.year}</div><h2>{p.title}</h2><p>{shortAuthors(p.authors||'')}</p>
   {p.topics?.length>0&&<div className="tags">{p.topics.map(t=><span key={t} className="tag blue">{t}</span>)}</div>}
-  {safeUrl(p.url)&&<div className="detail-actions"><a className="button" href={safeUrl(p.url)} target="_blank" rel="noreferrer">Original paper <ArrowUpRight size={15}/></a></div>}
+  {(p.pdf||safeUrl(p.url))&&<div className="detail-actions">{p.pdf&&<button disabled={opening} onClick={openPdf}><FileText size={15}/>{opening?'Opening…':'Open annotated PDF'}</button>}{safeUrl(p.url)&&<a className="button" href={safeUrl(p.url)} target="_blank" rel="noreferrer">Original paper <ArrowUpRight size={15}/></a>}</div>}
+  {pdfError&&<div className="alert error" role="alert">{pdfError}</div>}
   <div className="takeaway-box"><span>// takeaway</span><p>{p.takeaway||'No takeaway in this version.'}</p></div>
   <div className="summary-grid">{[['methods','Methods'],['findings','Key findings'],['limitations','Limitations'],['nextSteps','Where this leads']].map(([key,label])=><section key={key}><h3>{label}</h3><Points text={p[key]}/></section>)}</div>
   {p.abstract&&<section className="paper-abstract"><h3>Abstract</h3><p className="preserve">{p.abstract}</p></section>}
-  <p className="muted small">Personal reading notes, ratings, and PDFs are never shared.</p>
+  {p.notes&&<section className="paper-abstract shared-notes"><h3>{mine?'Your':`${displayName(profile)}'s`} reading notes</h3><p className="preserve">{p.notes}</p></section>}
+  <p className="muted small">{mine?'You shared':'Shared'} {includeText({notes:!!p.notes,pdf:!!p.pdf})}. Star ratings are never shared.</p>
  </div></Modal>;
 }
 
 /** Pick which groups a library paper is shared with. */
+/** What goes along with the summary: both ticked by default. */
+function ShareOptions({value,onChange,pdfAvailable=true,note}){
+ const set=(k,v)=>onChange({...value,[k]:v});
+ return <fieldset className="share-options"><legend>Share with the summary</legend>
+  <label className={value.pdf&&pdfAvailable?'picker-row on':'picker-row'}><input type="checkbox" checked={value.pdf&&pdfAvailable} disabled={!pdfAvailable} onChange={e=>set('pdf',e.target.checked)}/><span><strong><FileText size={13}/> Annotated PDF</strong><small>{pdfAvailable?'Members can open your annotated PDF.':'No uploaded PDF on this paper yet.'}</small></span></label>
+  <label className={value.notes?'picker-row on':'picker-row'}><input type="checkbox" checked={value.notes} onChange={e=>set('notes',e.target.checked)}/><span><strong><NotebookPen size={13}/> Personal notes</strong><small>Your reading notes, as written.</small></span></label>
+  <p className="muted small">{note||'The title, links, status, takeaway, and summary sections are always shared. Star ratings stay private.'}</p>
+ </fieldset>;
+}
+const sameInclude=(a,b)=>!!a.notes===!!b.notes&&!!a.pdf===!!b.pdf;
+const includeText=inc=>inc.pdf&&inc.notes?'with PDF & notes':inc.pdf?'with PDF':inc.notes?'with notes':'summary only';
+
+/** Pick which groups a library paper is shared with, and what goes with it. */
 export function ShareDialog({paper,user,onClose}){
  const [social,refresh]=useSocial(user);
+ const hasPdf=!!sharablePdf(paper);
+ const [include,setInclude]=useState({...SHARE_ALL});
  const [shared,setShared]=useState(null),[busy,setBusy]=useState(''),[error,setError]=useState('');
  const loadStatus=useCallback(async()=>{try{setShared(await sharesOf(paper));}catch(e){setError(e.message);}},[paper]);
  useEffect(()=>{loadStatus();},[loadStatus]);
  const shareable=shareKeys(paper).length>0;
- async function toggle(g,mine){setBusy(g.id);setError('');try{if(mine)await unshare(g.id,user.id,mine.tile_id);else await sharePaper(g.id,paper);await Promise.all([loadStatus(),refresh()]);}catch(e){setError(e.message);}finally{setBusy('');}}
+ const effective={notes:include.notes,pdf:include.pdf&&hasPdf};
+ async function run(g,fn){setBusy(g.id);setError('');try{await fn();await Promise.all([loadStatus(),refresh()]);}catch(e){setError(e.message);}finally{setBusy('');}}
  return <Modal title="Share with a group" onClose={onClose}><div className="modal-body">
-  <p className="muted">Shares the title, links, status, takeaway, and summary sections of “{paper.title}”. Your reading notes, ratings, and PDF stay private. Edits you make later update the shared copy.</p>
+  <p className="muted">Share “{paper.title}” with your groups. Later edits update the shared copy.</p>
+  <ShareOptions value={include} onChange={setInclude} pdfAvailable={hasPdf}/>
   {error&&<div className="alert error" role="alert">{error}</div>}
   {!shareable?<p>Add a DOI, arXiv link, or a longer title so friends' copies of this paper can be matched.</p>
   :social.loading||!shared?<p className="muted">Loading your groups…</p>
   :social.error?<p>{social.error}</p>
   :!social.groups.length?<p>You are not in any groups yet. Create one on the Groups page.</p>
-  :<ul className="share-list">{social.groups.map(g=>{const rows=shared.filter(r=>r.group_id===g.id),mine=rows.find(r=>r.user_id===user.id),count=new Set(rows.map(r=>r.user_id)).size,full=!mine&&count>=MAX_SHARERS;return <li key={g.id}><span><strong>{g.name}</strong><small>{count?`${count}/${MAX_SHARERS} people shared this paper`:'not shared here yet'}</small></span><button className={mine?'':'primary'} disabled={!!busy||full} aria-label={`${mine?'Unshare from':'Share to'} ${g.name}`} onClick={()=>toggle(g,mine)}>{busy===g.id?'Saving…':mine?<><Check size={14}/>Shared</>:full?'Full':<><Share2 size={14}/>Share</>}</button></li>;})}</ul>}
+  :<ul className="share-list">{social.groups.map(g=>{const rows=shared.filter(r=>r.group_id===g.id),mine=rows.find(r=>r.user_id===user.id),count=new Set(rows.map(r=>r.user_id)).size,full=!mine&&count>=MAX_SHARERS,was=mine&&includeOf({include:mine.include});
+   return <li key={g.id}><span><strong>{g.name}</strong><small>{mine?`shared ${includeText({...was,pdf:was.pdf&&hasPdf})} · `:''}{count?`${count}/${MAX_SHARERS} people shared this paper`:'not shared here yet'}</small></span>
+    <span className="share-buttons">{mine&&!sameInclude({...was,pdf:was.pdf&&hasPdf},effective)&&<button className="primary" disabled={!!busy} aria-label={`Update what is shared with ${g.name}`} onClick={()=>run(g,()=>sharePaper(g.id,paper,effective))}>Update</button>}
+     {mine?<button disabled={!!busy} aria-label={`Unshare from ${g.name}`} onClick={()=>run(g,()=>unshare(g.id,user.id,mine.tile_id))}>{busy===g.id?'Saving…':<><Check size={14}/>Shared</>}</button>
+      :<button className="primary" disabled={!!busy||full} aria-label={`Share to ${g.name}`} onClick={()=>run(g,()=>sharePaper(g.id,paper,effective))}>{busy===g.id?'Saving…':full?'Full':<><Share2 size={14}/>Share</>}</button>}</span></li>;})}</ul>}
   <div className="modal-actions"><button onClick={onClose}>Done</button></div>
  </div></Modal>;
 }

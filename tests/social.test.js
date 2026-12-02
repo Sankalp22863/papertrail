@@ -5,12 +5,28 @@ import {memberActions, roleLabel, cleanHandle, handleProblem, shareSnapshot, sha
 const paper = {id: 'p1', title: 'Efficient Memory Systems for Training', url: 'https://doi.org/10.1145/x', status: 'Read', takeaway: 'Short.', groups: ['Memory'],
   notes: 'private notes', ratings: {Memory: 5}, file: {id: 'user-id/file.pdf'}, abstract: 'a'.repeat(5000)};
 
-test('snapshots share summary fields only, never notes, ratings, or PDFs', () => {
-  const s = shareSnapshot(paper);
+test('snapshots share notes and the cloud PDF by default; ratings never', () => {
+  const cloudPaper = {...paper, file: {id: 'user-id/file.pdf', name: 'annotated.pdf', local: false}};
+  const s = shareSnapshot(cloudPaper);
   assert.equal(s.title, paper.title);
   assert.deepEqual(s.topics, ['Memory']);
-  for (const key of ['notes', 'ratings', 'file', 'groups', 'id']) assert.equal(key in s, false, key);
+  assert.equal(s.notes, 'private notes');
+  assert.deepEqual(s.pdf, {path: 'user-id/file.pdf', name: 'annotated.pdf'});
+  assert.deepEqual(s.include, {notes: true, pdf: true});
+  for (const key of ['ratings', 'file', 'groups', 'id']) assert.equal(key in s, false, key);
   assert.equal(s.abstract.length, 2500);
+  const lean = shareSnapshot(cloudPaper, {notes: false, pdf: false});
+  assert.equal('notes' in lean, false); assert.equal('pdf' in lean, false);
+  assert.equal('pdf' in shareSnapshot({...paper, file: {id: 'x', local: true}}), false, 'browser-only PDFs cannot be shared');
+});
+test('older shares (no choice stored) are upgraded to share everything', () => {
+  const cloudPaper = {...paper, file: {id: 'user-id/file.pdf', name: 'a.pdf', local: false}};
+  const old = {...shareSnapshot(paper, {notes: false, pdf: false})}; delete old.include;
+  const {update} = shareChanges([{group_id: 'g', tile_id: 't', paper_id: 'p1', paper_keys: shareKeys(paper), paper: old}], [cloudPaper]);
+  assert.equal(update.length, 1);
+  assert.deepEqual(update[0].include, {notes: true, pdf: true});
+  const kept = shareSnapshot(cloudPaper, {notes: false, pdf: true});
+  assert.equal(shareChanges([{group_id: 'g', tile_id: 't', paper_id: 'p1', paper_keys: shareKeys(paper), paper: kept}], [cloudPaper]).update.length, 0, 'a chosen subset is respected');
 });
 test('share keys reuse paper keys (DOI first)', () => {
   assert.deepEqual(shareKeys(paper), ['doi:10.1145/x', 'title:efficient memory systems for training']);
@@ -20,7 +36,8 @@ test('snapshot comparison ignores key order and spots edits', () => {
   const reordered = Object.fromEntries(Object.entries(shareSnapshot(paper)).reverse());
   assert.equal(sameSnapshot(reordered, paper), true);
   assert.equal(sameSnapshot(reordered, {...paper, takeaway: 'Changed.'}), false);
-  assert.equal(sameSnapshot(reordered, {...paper, notes: 'notes are not shared'}), true);
+  assert.equal(sameSnapshot(reordered, {...paper, notes: 'edited notes are shared too'}), false);
+  assert.equal(sameSnapshot(reordered, {...paper, ratings: {Memory: 1}}), true);
 });
 test('share changes: deleted papers are removed, edited ones refreshed, unchanged left alone', () => {
   const row = (id, p) => ({group_id: 'g', tile_id: 't' + id, paper_id: id, paper_keys: shareKeys(p), paper: shareSnapshot(p)});

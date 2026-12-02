@@ -17,6 +17,7 @@ create function auth.uid() returns uuid language sql stable as \$\$ select nulli
 grant usage on schema auth to anon, authenticated; grant execute on function auth.uid() to anon, authenticated;
 create schema storage; create table storage.buckets(id text primary key,name text,public bool,file_size_limit bigint,allowed_mime_types text[]);
 create table storage.objects(id serial, bucket_id text, name text); alter table storage.objects enable row level security;
+grant usage on schema storage to authenticated; grant select on storage.objects to authenticated;
 create function storage.foldername(name text) returns text[] language sql as \$\$ select string_to_array(name,'/') \$\$;
 grant usage on schema public to anon, authenticated;
 -- Like Supabase: new public tables are granted to anon/authenticated, so RLS must do the work.
@@ -88,8 +89,17 @@ check authenticated $B 1     "B sees the group"                          "select
 check authenticated $C 0     "non-member C cannot see the group"         "select count(*) from public.reading_groups;"
 check authenticated $A ok    "A shares a paper (DOI + title keys)"       "select public.share_paper('$G','p1',array['doi:10.1/x','title:efficient memory systems'],'{\"title\":\"Efficient Memory Systems\"}');"
 check authenticated $B ok    "B shares the same paper by title only"     "select public.share_paper('$G','bp',array['title:efficient memory systems'],'{\"title\":\"Efficient memory systems\"}');"
+# Annotated PDFs: shared only by their owner, readable only by members while shared.
+P -c "insert into storage.objects(bucket_id,name) values ('papers','$A/annotated.pdf'),('papers','$A/other.pdf'),('papers','$B/mine.pdf');" >/dev/null
+check authenticated $B 0     "B cannot read A's PDF before it is shared" "select count(*) from storage.objects where name='$A/annotated.pdf';"
+check authenticated $A error "nobody can share someone else's PDF"      "select public.share_paper('$G','p1',array['doi:10.1/x'],'{\"title\":\"x\",\"pdf\":{\"path\":\"$B/mine.pdf\"}}');"
+check authenticated $A ok    "A shares the paper with notes and PDF"     "select public.share_paper('$G','p1',array['doi:10.1/x','title:efficient memory systems'],'{\"title\":\"Efficient Memory Systems\",\"notes\":\"my notes\",\"pdf\":{\"path\":\"$A/annotated.pdf\"}}');"
+check authenticated $B 1     "member B can now read A's shared PDF"      "select count(*) from storage.objects where name='$A/annotated.pdf';"
+check authenticated $C 0     "non-member C still cannot"                 "select count(*) from storage.objects where name='$A/annotated.pdf';"
+check authenticated $B 0     "A's unshared files stay private"           "select count(*) from storage.objects where name='$A/other.pdf';"
 check authenticated $B "1|2" "mismatched keys land on one tile"          "select count(distinct tile_id)||'|'||count(*) from public.group_shares;"
 check authenticated $A ok    "A re-shares after editing"                 "select public.share_paper('$G','p1',array['doi:10.1/x','title:efficient memory systems'],'{\"title\":\"Edited\"}');"
+check authenticated $B 0     "re-sharing without the PDF ends B's access" "select count(*) from storage.objects where name='$A/annotated.pdf';"
 check authenticated $A "1|2" "a re-share replaces, never duplicates"     "select count(distinct tile_id)||'|'||count(*) from public.group_shares;"
 check authenticated $C 0     "non-member C cannot read shares"           "select count(*) from public.group_shares;"
 check authenticated $C error "non-member C cannot share into the group"  "select public.share_paper('$G','c1',array['title:efficient memory systems'],'{}');"

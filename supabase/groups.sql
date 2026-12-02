@@ -4,7 +4,9 @@
 -- Rules enforced here (not only in the app):
 --  * You can only add someone to a group after they accepted your friend request.
 --  * Only members see a group, its members, and what was shared into it.
---  * Shared papers are snapshots of summary fields; private libraries, notes, and PDFs stay private.
+--  * Shared papers are snapshots of the summary, plus (if the sharer ticks them) personal notes and the
+--    annotated PDF. Members may open a PDF only while it is shared into one of their groups, and a share
+--    can only point at the sharer's own file. Star ratings and the rest of the library stay private.
 --  * At most 10 people can share the same paper (one tile) in a group.
 --  * Group roles: admins add friends, remove members, promote members, and take down shared papers;
 --    members share and leave. The owner (creator) is always an admin and alone can remove or demote
@@ -69,6 +71,7 @@ create table if not exists public.group_shares (
   primary key (group_id, user_id, tile_id)
 );
 create index if not exists group_shares_tile on public.group_shares (group_id, tile_id);
+create index if not exists group_shares_pdf on public.group_shares ((paper->'pdf'->>'path'));
 
 -- Projects shared with friends. Private projects stay in the owner's library document instead.
 create table if not exists public.shared_projects (
@@ -283,6 +286,10 @@ begin
   if not public.is_group_member(target) then raise exception 'You are not a member of this group.'; end if;
   keys := array(select distinct k from unnest(keys) k where char_length(k) between 5 and 300);
   if cardinality(keys) = 0 then raise exception 'Add a DOI, arXiv link, or a longer title before sharing this paper.'; end if;
+  -- A shared PDF must be the sharer's own upload (their folder in the private papers bucket).
+  if snapshot ? 'pdf' and coalesce(snapshot->'pdf'->>'path', '') not like me::text || '/%' then
+    raise exception 'You can only share your own annotated PDF.';
+  end if;
   perform pg_advisory_xact_lock(hashtextextended(target::text, 0));
   select s.tile_id into tile from public.group_shares s
     where s.group_id = target and s.user_id <> me and s.paper_keys && keys order by s.shared_at limit 1;
@@ -416,3 +423,17 @@ revoke all on function public.is_project_member(uuid), public.is_project_owner(u
   public.save_shared_project(uuid, jsonb, integer), public.add_project_member(uuid, uuid), public.remove_friend(uuid) from public, anon, authenticated;
 grant execute on function public.is_project_member(uuid), public.is_project_owner(uuid), public.create_shared_project(jsonb),
   public.save_shared_project(uuid, jsonb, integer), public.add_project_member(uuid, uuid), public.remove_friend(uuid) to authenticated;
+
+-- Annotated PDFs shared into a group: members can create a signed link for them (the owner's own
+-- read policy in schema.sql still applies). Access ends when the share, or membership, does.
+create or replace function public.can_read_shared_pdf(object_name text) returns boolean
+language sql stable security definer set search_path = '' as $$
+  select exists (select 1 from public.group_shares s
+    join public.reading_group_members m on m.group_id = s.group_id and m.user_id = auth.uid()
+    where s.paper->'pdf'->>'path' = object_name);
+$$;
+revoke all on function public.can_read_shared_pdf(text) from public, anon, authenticated;
+grant execute on function public.can_read_shared_pdf(text) to authenticated;
+drop policy if exists "Group members read shared PDFs" on storage.objects;
+create policy "Group members read shared PDFs" on storage.objects for select to authenticated
+  using (bucket_id = 'papers' and public.can_read_shared_pdf(name));
