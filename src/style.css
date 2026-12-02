@@ -855,3 +855,4 @@ input[type=file]::file-selector-button { font: inherit; background: var(--panel-
 .invite-fallback strong { color: var(--amber) }
 .invite-fallback .share-buttons { margin-top: 6px }
 .invite-dialog .share-buttons button, .invite-dialog .share-buttons .button { font-size: 12px; padding: 5px 10px }
+.members-bar .eyebrow { display: inline-flex; align-items: center; gap: 6px; flex-wrap: wrap }

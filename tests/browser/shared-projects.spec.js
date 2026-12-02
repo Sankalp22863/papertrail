@@ -43,22 +43,30 @@ test('shared projects: members, papers from friends, clash-safe saves, and shari
  await page.goto('/');
  await page.getByRole('button',{name:'Projects',exact:true}).click();
  await page.getByRole('tab',{name:/Team study/}).click();
- const members=page.getByRole('list',{name:'Project members'});
- await expect(members).toContainText('Ada Lovelace');
- await expect(page.getByText('last edit by Ada Lovelace')).toBeVisible();
+ // The tile shows avatars and a summary; members and controls live in Project settings.
+ await expect(page.getByText(/last edit by Ada Lovelace/)).toBeVisible();
+ await expect(page.getByRole('list',{name:'Project members'})).toHaveCount(0);
  // A paper only Ada has: visible, with a way to add it to my library.
  const ref=page.locator('.related.not-mine');
  await expect(ref).toContainText('FlashAttention');
  await expect(ref).toContainText('not in your library');
  await expect(ref.getByRole('button',{name:'Add to my library'})).toBeVisible();
- // Add Cara through the search pop-up.
- await page.getByRole('button',{name:'Add people'}).click();
+ // Add Cara through Project settings and the search pop-up.
+ await page.getByRole('button',{name:'Project settings',exact:true}).click();
+ const settings=page.getByRole('dialog',{name:'Team study: settings'});
+ const members=settings.getByRole('list',{name:'Project members'});
+ await expect(members).toContainText('Ada Lovelace');
+ await expect(settings.getByRole('button',{name:'Delete project'})).toBeVisible();
+ await page.screenshot({path:'test-results/project-settings.png'});
+ await settings.getByRole('button',{name:'Add people'}).click();
  const picker=page.getByRole('dialog',{name:'Add people to Team study'});
  await expect(picker.getByRole('listitem').filter({hasText:'Ada Lovelace'})).toContainText('In this project');
  await picker.getByRole('button',{name:'Add Cara Cache'}).click();
  await expect(picker.getByRole('listitem').filter({hasText:'Cara Cache'})).toContainText('Added');
  await picker.getByRole('button',{name:'Done'}).click();
  await expect(members).toContainText('Cara Cache');
+ await settings.getByRole('button',{name:'Done'}).click();
+ await expect(page.getByRole('button',{name:/members: open project settings/})).toContainText('Cara Cache');
  // Ticking a task clashes with Ada's newer save: the app reloads hers and re-applies my tick.
  await page.getByRole('checkbox',{name:'Pick the topic'}).click();
  await expect(page.getByRole('checkbox',{name:'Pick the topic'})).toBeChecked();

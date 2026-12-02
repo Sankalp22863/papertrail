@@ -1,5 +1,5 @@
 import React, {useCallback, useEffect, useRef, useState} from 'react';
-import {FolderKanban, Plus, Trash2, Pencil, Camera, Presentation, FileText, Sheet, HardDrive, Github, FileCode, NotebookPen, BookOpen, Link as LinkIcon, Eye, EyeOff, X, Check, ArrowUpRight, ChevronUp, ChevronDown, History, Users, UserPlus, Share2, Lock, Crown, LogOut, Mail} from 'lucide-react';
+import {FolderKanban, Plus, Trash2, Pencil, Camera, Presentation, FileText, Sheet, HardDrive, Github, FileCode, NotebookPen, BookOpen, Link as LinkIcon, Eye, EyeOff, X, Check, ArrowUpRight, ChevronUp, ChevronDown, History, Users, UserPlus, Share2, Lock, Crown, LogOut, Mail, Settings} from 'lucide-react';
 import {Modal, Points} from './ui';
 import {safeUrl, shortAuthors} from './research';
 import {PROJECT_TEMPLATES, SNAPSHOT_SECTIONS, newProject, projectProgress, projectPaperEntries, findInLibrary, mergePaperRefs, toSharedData, sharedData, captureSnapshot, cleanLinks, slidesEmbedUrl, LINK_LABELS} from './projects-core';
@@ -123,8 +123,8 @@ export function ProjectsPage({user, projects: privateProjects, papers, busy: lib
         : <>
           <MembersBar project={active} user={user} busy={busy} profile={profile} friends={shared.friends} setupMissing={shared.error === GROUPS_SETUP}
             onShare={() => shareProject(active)} onLogin={onLogin}
-            onPick={() => setModal({kind: 'people'})} onInvite={() => setModal({kind: 'invite'})}
-            onRemove={id => setModal({kind: 'removeMember', member: id})} onLeave={() => setModal({kind: 'leave'})}/>
+            onSettings={() => setModal({kind: 'settings'})}
+/>
           <ProjectView key={active.id} project={active} papers={papers} busy={busy} update={fn => update(active, fn)} onOpenPaper={onOpenPaper} onAddPaper={onAddPaper} setModal={setModal} profile={profile} me={user?.id}/>
         </>}
     </section>
@@ -135,15 +135,24 @@ export function ProjectsPage({user, projects: privateProjects, papers, busy: lib
     {active && modal?.kind === 'papers' && <LinkPapersModal project={active} papers={papers} busy={busy} onClose={() => setModal(null)} onSave={async ids => closeAfter(await update(active, p => p.shared || Array.isArray(p.paperRefs) ? {...p, paperRefs: mergePaperRefs(p.paperRefs || [], papers, ids)} : {...p, paperIds: ids}))}/>}
     {active && modal?.kind === 'delete' && <Modal title="Delete this project?" onClose={() => setModal(null)}><div className="modal-body"><p>Delete “{active.title}” with its workflow and {active.snapshots?.length || 0} snapshots{active.shared ? ' for everyone in it' : ''}? Papers stay in everyone's libraries.</p><div className="modal-actions"><button onClick={() => setModal(null)}>Keep project</button><button className="danger" disabled={busy} onClick={() => removeProject(active)}><Trash2 size={15}/>Delete project</button></div></div></Modal>}
     {active && modal?.kind === 'deleteSnapshot' && <Modal title="Delete this snapshot?" onClose={() => setModal(null)}><div className="modal-body"><p>Delete the snapshot from {day(modal.snapshot.at)}? This cannot be undone.</p><div className="modal-actions"><button onClick={() => setModal(null)}>Keep snapshot</button><button className="danger" disabled={busy} onClick={async () => closeAfter(await update(active, p => ({...p, snapshots: p.snapshots.filter(s => s.id !== modal.snapshot.id)})))}>Delete snapshot</button></div></div></Modal>}
-    {active?.shared && modal?.kind === 'invite' && <InviteDialog kind="project" target={active.id} targetName={active.title} inviterName={displayName(profile(user?.id))} onClose={() => { setModal(null); reloadShared(); }}/>}
-    {active?.shared && modal?.kind === 'people' && <FriendPicker title={`Add people to ${active.title}`} what="project" friends={shared.friends} members={active.shared.members} profile={profile} onClose={() => setModal(null)} onAdd={async id => { await addProjectMember(active.id, id); await reloadShared(); }}/>}
+    {active?.shared && modal?.kind === 'settings' && (() => { const owner = active.shared.ownerId === user?.id, nameOf = id => id === user?.id ? 'you' : displayName(profile(id)); return <Modal title={`${active.title}: settings`} wide onClose={() => setModal(null)}><div className="modal-body group-info">
+      <div className="eyebrow">{active.shared.members.length} {active.shared.members.length === 1 ? 'member' : 'members'} · you're {owner ? 'the owner' : 'a member'} · everyone here can edit the project</div>
+      <h3>Members</h3>
+      <ul className="member-row member-list" aria-label="Project members">{[...active.shared.members].sort((a, b) => (b === active.shared.ownerId) - (a === active.shared.ownerId)).map(id => <li key={id} className={id === active.shared.ownerId ? 'member-chip owner' : 'member-chip'}><Avatar profile={profile(id)} size={24}/><span>{nameOf(id)}</span>{id === active.shared.ownerId && <span className="role-badge"><Crown size={11}/>owner</span>}
+        {owner && id !== user?.id && <button className="icon-button" aria-label={`Remove ${displayName(profile(id))} from project`} disabled={busy} onClick={() => setModal({kind: 'removeMember', member: id})}><X size={13}/></button>}</li>)}</ul>
+      {owner ? <div className="group-actions"><span className="share-buttons">{shared.friends.length ? <button disabled={busy} onClick={() => setModal({kind: 'people'})}><UserPlus size={15}/>Add people</button> : <span className="muted small">No friends to add yet.</span>}<button disabled={busy} onClick={() => setModal({kind: 'invite'})}><Mail size={15}/>Invite by email</button></span></div>
+        : <p className="muted small">Only the owner adds or removes people.</p>}
+      <div className="modal-actions group-info-actions">{owner ? <button className="danger" disabled={busy} onClick={() => setModal({kind: 'delete'})}><Trash2 size={15}/>Delete project</button> : <button disabled={busy} onClick={() => setModal({kind: 'leave'})}><LogOut size={15}/>Leave project</button>}<button onClick={() => setModal(null)}>Done</button></div>
+    </div></Modal>; })()}
+    {active?.shared && modal?.kind === 'invite' && <InviteDialog kind="project" target={active.id} targetName={active.title} inviterName={displayName(profile(user?.id))} onClose={() => { setModal({kind: 'settings'}); reloadShared(); }}/>}
+    {active?.shared && modal?.kind === 'people' && <FriendPicker title={`Add people to ${active.title}`} what="project" friends={shared.friends} members={active.shared.members} profile={profile} onClose={() => setModal({kind: 'settings'})} onAdd={async id => { await addProjectMember(active.id, id); await reloadShared(); }}/>}
     {active?.shared && modal?.kind === 'removeMember' && <Modal title="Remove from project?" onClose={() => setModal(null)}><div className="modal-body"><p>Remove {displayName(profile(modal.member))} from “{active.title}”? Their own library is not affected.</p><div className="modal-actions"><button onClick={() => setModal(null)}>Cancel</button><button className="danger" disabled={busy} onClick={async () => closeAfter(await withWork(async () => { await removeProjectMember(active.id, modal.member); await reloadShared(); }))}>Remove</button></div></div></Modal>}
     {active?.shared && modal?.kind === 'leave' && <Modal title="Leave this project?" onClose={() => setModal(null)}><div className="modal-body"><p>Leave “{active.title}”? You will no longer see it unless the owner adds you again.</p><div className="modal-actions"><button onClick={() => setModal(null)}>Stay</button><button className="danger" disabled={busy} onClick={async () => { if (await withWork(async () => { await removeProjectMember(active.id, user.id); await reloadShared(); })) { setActiveId(null); setModal(null); } }}><LogOut size={15}/>Leave project</button></div></div></Modal>}
   </div>;
 }
 
 /** Who is on the project, and the controls to share it, add friends, remove people, or leave. */
-function MembersBar({project, user, busy, profile, friends, setupMissing, onShare, onLogin, onPick, onInvite, onRemove, onLeave}) {
+function MembersBar({project, user, busy, setupMissing, profile, onShare, onLogin, onSettings}) {
   if (!project.shared) return <div className="members-bar private goal-panel">
     <span><Lock size={14}/> Private project: only you can see it.</span>
     {!cloud ? <small className="muted">Sharing needs an account (see README).</small>
@@ -151,18 +160,13 @@ function MembersBar({project, user, busy, profile, friends, setupMissing, onShar
       : setupMissing ? <small className="muted">Run supabase/groups.sql to share projects.</small>
       : <button className="primary" disabled={busy} onClick={onShare}><Share2 size={14}/>Share with friends</button>}
   </div>;
-  const owner = project.shared.ownerId === user?.id;
+  const owner = project.shared.ownerId === user?.id, members = project.shared.members;
   const editor = project.shared.updatedBy && profile(project.shared.updatedBy);
-  return <div className="members-bar goal-panel">
-    <div className="members-bar-top"><span><Users size={14}/> Shared project · everyone here can edit</span>{editor && <small className="muted">last edit by {project.shared.updatedBy === user?.id ? 'you' : displayName(editor)}</small>}</div>
-    <ul className="member-row" aria-label="Project members">{[...project.shared.members].sort((a, b) => (b === project.shared.ownerId) - (a === project.shared.ownerId)).map(id => <li key={id} className={id === project.shared.ownerId ? 'member-chip owner' : 'member-chip'}><Avatar profile={profile(id)} size={24}/><span>{id === user?.id ? 'you' : displayName(profile(id))}</span>{id === project.shared.ownerId && <span className="role-badge"><Crown size={11}/>owner</span>}
-      {owner && id !== user?.id && <button className="icon-button" aria-label={`Remove ${displayName(profile(id))} from project`} disabled={busy} onClick={() => onRemove(id)}><X size={13}/></button>}</li>)}</ul>
-    <div className="group-actions">
-      {owner ? <span className="share-buttons">{friends.length ? <button disabled={busy} onClick={onPick}><UserPlus size={14}/>Add people</button>
-        : <span className="muted small">Add friends on the Friends page, or invite by email.</span>}<button disabled={busy} onClick={onInvite}><Mail size={14}/>Invite by email</button></span>
-        : <span className="muted small">Only the owner adds or removes people.</span>}
-      {!owner && <button disabled={busy} onClick={onLeave}><LogOut size={14}/>Leave project</button>}
-    </div>
+  const nameOf = id => id === user?.id ? 'you' : displayName(profile(id));
+  return <div className="group-head members-bar goal-panel">
+    <div className="group-head-top"><div className="eyebrow"><Users size={12}/> shared project · {members.length} {members.length === 1 ? 'member' : 'members'} · everyone here can edit{editor ? ` · last edit by ${nameOf(project.shared.updatedBy)}` : ''}</div>
+      <button onClick={onSettings}><Settings size={15}/>Project settings</button></div>
+    <button className="member-stack" aria-label={`${members.length} members: open project settings`} onClick={onSettings}><span className="stacked">{members.slice(0, 6).map(id => <Avatar key={id} profile={profile(id)} size={26}/>)}</span>{members.length > 6 && <small>+{members.length - 6}</small>}<small>{members.map(nameOf).slice(0, 3).join(', ')}{members.length > 3 ? ` and ${members.length - 3} more` : ''}</small></button>
   </div>;
 }
 
@@ -171,7 +175,7 @@ function ProjectView({project, papers, busy, update, onOpenPaper, onAddPaper, se
   const [viewStage, setViewStage] = useState(project.currentStage), [task, setTask] = useState(''), [link, setLink] = useState({url: '', label: ''}), [linkError, setLinkError] = useState('');
   const stage = project.stages.find(s => s.id === viewStage) || project.stages[g.stageIndex];
   const linked = projectPaperEntries(project, papers);
-  const canDelete = !project.shared || project.shared.ownerId === me;
+  const canDelete = !project.shared;
   const template = PROJECT_TEMPLATES.find(t => t.id === project.template);
   const setTasks = fn => update(p => ({...p, stages: p.stages.map(s => s.id === stage.id ? {...s, tasks: fn(s.tasks)} : s)}));
   return <>
