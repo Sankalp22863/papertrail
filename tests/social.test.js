@@ -117,3 +117,12 @@ test('decks: one per person, papers newest first, shared papers in each sharer\'
   assert.equal(decks[2].tiles[0].version.user_id, 'bob');
   assert.equal(versionSearchable({paper: {title: 'X', topics: ['Memory']}}).groups[0], 'Memory');
 });
+import {groupView} from '../src/social-core.js';
+test('group view: preference and switching, but always by person above 25 papers', () => {
+  assert.equal(groupView(5), 'all');
+  assert.equal(groupView(11), 'people');
+  assert.equal(groupView(5, 'people'), 'people');
+  assert.equal(groupView(20, 'all'), 'all');
+  assert.equal(groupView(5, 'people', 'all'), 'all');
+  assert.equal(groupView(26, 'all', 'all'), 'people');
+});

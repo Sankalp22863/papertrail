@@ -130,6 +130,18 @@ export function avatarUrl(profile) {
 
 /** Above this many shared papers, a group shows one deck per person instead of every tile. */
 export const DECK_THRESHOLD = 10;
+/** Above this many shared papers, a group always shows decks by person. */
+export const DECKS_ONLY_THRESHOLD = 25;
+/**
+ * Which view a group opens on: always by person above 25 papers; otherwise the reader's default
+ * ('auto' = all papers up to 10, by person above), unless they switched views just now.
+ */
+export function groupView(count, preference = 'auto', choice = null) {
+  if (count > DECKS_ONLY_THRESHOLD) return 'people';
+  if (choice) return choice;
+  if (preference === 'all' || preference === 'people') return preference;
+  return count > DECK_THRESHOLD ? 'people' : 'all';
+}
 /** One deck per person: every paper they shared (a paper shared by several people is in each deck), newest first. */
 export function decksByPerson(tiles) {
   const decks = new Map();

@@ -179,6 +179,9 @@ test('a project meeting time shows a clock, exports to a calendar, and reminds 1
  await editor.getByRole('button',{name:'Save meeting'}).click();
  const summary=page.getByLabel('Meeting time');
  await expect(summary).toContainText('Meets Thursdays at 4:00 PM');
+ // Collapsed: two lines; expanded: the clock and its buttons.
+ await expect(summary.getByRole('img',{name:/Meets at/})).toHaveCount(0);
+ await summary.getByRole('button',{name:/Show details/}).click();
  await expect(summary.getByRole('img',{name:/Meets at Thursdays at 4:00 PM/})).toBeVisible();
  await expect(summary.getByRole('link',{name:'Join'})).toHaveAttribute('href','https://meet.example/abc');
  await expect(page.getByRole('tab',{name:/Weekly sync/})).toContainText('Thursdays at 4:00 PM');

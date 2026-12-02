@@ -11,7 +11,7 @@ import {PaperPicker} from './PaperPicker';
 import {inviteEmail, inviteWhat} from '../supabase/functions/_shared/invite-email.js';
 import {safeUrl, shortAuthors} from './research';
 import {loadSocial, renameGroup, setGroupMeeting, setMemberRole, setHandle, syncProfile, requestFriend, respondFriend, removeFriend, cancelRequest, createInvite, cancelInvite, listInvites, emailInvite, inviteLink, createGroup, deleteGroup, addMember, removeMember, loadShares, sharesOf, sharePaper, unshare, GROUPS_SETUP} from './social';
-import {DECK_THRESHOLD, decksByPerson, versionSearchable, MAX_SHARERS, SHARE_ALL, includeOf, sharablePdf, groupRatings, memberActions, roleLabel, buildTiles, inLibrary, friendLists, handleProblem, cleanHandle, displayName, initials, avatarColor, avatarUrl, shareKeys} from './social-core';
+import {DECK_THRESHOLD, DECKS_ONLY_THRESHOLD, groupView, decksByPerson, versionSearchable, MAX_SHARERS, SHARE_ALL, includeOf, sharablePdf, groupRatings, memberActions, roleLabel, buildTiles, inLibrary, friendLists, handleProblem, cleanHandle, displayName, initials, avatarColor, avatarUrl, shareKeys} from './social-core';
 
 /** A round photo (or initials) for one reader. */
 export function Avatar({profile,id,size=30,title}){
@@ -130,9 +130,15 @@ export function GroupsPage({user,library,onAddPaper,onNewPaper,onLogin,onFriends
  useEffect(()=>{reloadShares();},[reloadShares]);
  // A paper added (and shared) through the app's paper form: show it here.
  useEffect(()=>{if(sharesVersion)reloadShares();},[sharesVersion]);
+ // My default view for this group (kept in this browser): automatic, all papers, or by person.
+ const viewKey=group?`papertrail-group-view-${me}-${group.id}`:'';
+ const [viewPref,setViewPrefState]=useState('auto');
+ useEffect(()=>{try{setViewPrefState(viewKey&&localStorage.getItem(viewKey)||'auto');}catch{setViewPrefState('auto');}},[viewKey]);
+ const setViewPref=v=>{setViewPrefState(v);setLayout(null);try{localStorage.setItem(viewKey,v);}catch{/* private mode */}};
  if(c.gate)return <Gate gate={c.gate} onLogin={onLogin}/>;
  const tiles=buildTiles(shares,me);
- const layout=layoutChoice||(tiles.length>DECK_THRESHOLD?'people':'all');
+ const decksOnly=tiles.length>DECKS_ONLY_THRESHOLD;
+ const layout=groupView(tiles.length,viewPref,layoutChoice);
  const name=id=>displayName(profile(id));
  // Papers in my library that resemble what this group has shared (abstract similarity, in the browser).
  const groupDocs=tileDocs(tiles);
@@ -164,7 +170,7 @@ export function GroupsPage({user,library,onAddPaper,onNewPaper,onLogin,onFriends
      <MeetingSummary item={{id:group.id,name:group.name}} meeting={group.meeting} canEdit={admin} onEdit={()=>setPicking('meeting')}/>
     </div>
     <div className="section-heading"><h2>shared papers <span>[{tiles.length}]</span></h2>{sharesLoading&&<span className="subtle">loading…</span>}</div>
-    {tiles.length>0&&<div className="tabs layout-toggle" role="tablist" aria-label="Show shared papers"><button role="tab" aria-selected={layout==='people'} className={layout==='people'?'active':''} onClick={()=>setLayout('people')}><Users size={14}/>By person</button><button role="tab" aria-selected={layout==='all'} className={layout==='all'?'active':''} onClick={()=>setLayout('all')}><Layers size={14}/>All papers</button></div>}
+    {decksOnly&&<p className="muted small">More than {DECKS_ONLY_THRESHOLD} papers: shown by person. Open a deck to search its papers.</p>}{tiles.length>0&&!decksOnly&&<div className="tabs layout-toggle" role="tablist" aria-label="Show shared papers"><button role="tab" aria-selected={layout==='people'} className={layout==='people'?'active':''} onClick={()=>setLayout('people')}><Users size={14}/>By person</button><button role="tab" aria-selected={layout==='all'} className={layout==='all'?'active':''} onClick={()=>setLayout('all')}><Layers size={14}/>All papers</button></div>}
     {tiles.length>0&&layout==='people'?<div className="deck-grid">{decksByPerson(tiles).map(d=>{const top=d.tiles[0].version.paper||{};return <button key={d.user_id} className="deck-card" aria-label={`${d.user_id===me?'Your':`${name(d.user_id)}'s`} shared papers: ${d.tiles.length}`} onClick={()=>setOpenDeck(d.user_id)}>
       <span className="deck-head"><Avatar profile={profile(d.user_id)} id={d.user_id} size={34}/><span><strong>{d.user_id===me?'You':name(d.user_id)}</strong><small>{d.tiles.length} {d.tiles.length===1?'paper':'papers'}</small></span></span>
       <span className="paper-meta">{[top.venue||'RESEARCH PAPER',top.year].filter(Boolean).join(' · ')}</span><strong className="deck-title">{top.title}</strong><span className="deck-takeaway">{top.takeaway||'No takeaway in this version.'}</span>
@@ -178,6 +184,9 @@ export function GroupsPage({user,library,onAddPaper,onNewPaper,onLogin,onFriends
   {picking==='info'&&group&&<Modal title={group.name} wide onClose={()=>setPicking(false)}><div className="modal-body group-info">
    <RenameField label="group" value={group.name} canEdit={admin} onSave={async n=>{await renameGroup(group.id,n);await c.refresh();onMeetingsChanged?.();}}/>
    <div className="eyebrow">{members.length} {members.length===1?'member':'members'} · {tiles.length} {tiles.length===1?'paper':'papers'} · you're {roleLabel(me,group.owner_id,roles)}</div>
+   <h3>Default view</h3>
+   <fieldset className="segmented view-pref" aria-label="Default view for shared papers">{[['auto','Automatic'],['all','All papers'],['people','By person']].map(([v,l])=><label key={v} className={viewPref===v?'on':''}><input type="radio" name="view-pref" value={v} checked={viewPref===v} onChange={()=>setViewPref(v)}/>{l}</label>)}</fieldset>
+   <p className="muted small">{viewPref==='auto'?`All papers up to ${DECK_THRESHOLD}, by person above that.`:viewPref==='all'?'Every paper as a tile.':'One deck per person, whatever the number of papers.'} Above {DECKS_ONLY_THRESHOLD} papers it's always by person. Only you see this setting.</p>
    <h3>Meeting time</h3>
    {group.meeting||admin?<MeetingSummary compact item={{id:group.id,name:group.name}} meeting={group.meeting} canEdit={admin} onEdit={()=>setPicking('meeting')}/>:<p className="muted small">No meeting time set. Admins can add one.</p>}
    <h3>Members</h3>

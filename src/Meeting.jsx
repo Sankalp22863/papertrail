@@ -1,5 +1,5 @@
 import React, {useEffect, useState} from 'react';
-import {Clock, CalendarPlus, Video, Bell, X} from 'lucide-react';
+import {Clock, CalendarPlus, Video, Bell, X, ChevronDown, ChevronUp} from 'lucide-react';
 import {Modal} from './ui';
 import {safeUrl} from './research';
 import {WEEKDAYS, REMIND_BEFORE_MIN, nextMeeting, untilText, describeMeeting, meetingProblem, meetingIcs, localTimeZone, zonedParts} from './meeting-core';
@@ -32,20 +32,31 @@ export function downloadIcs(item, meeting, start) {
 }
 
 /** The clock plus "Meets Thursdays at 4:00 PM · in 2 days", Join, and Add to calendar. */
+/**
+ * The meeting as a dropdown: two lines (when, and how soon) until expanded; expanded, the analog clock with
+ * Join, Add to calendar, and Change. It opens by itself within 15 minutes of the start.
+ */
 export function MeetingSummary({item, meeting, canEdit, onEdit, compact = false}) {
   const now = useNow();
   const start = nextMeeting(meeting, now);
+  const soon = start != null && start - now <= REMIND_BEFORE_MIN * 60000;
+  const [open, setOpen] = useState(null); // null = automatic (open only when it's about to start)
   if (!meeting || start == null) return canEdit ? <button className="text-button meeting-set" onClick={onEdit}><Clock size={14}/>{meeting ? 'Set the next meeting time' : 'Set a meeting time'}</button> : null;
-  const link = safeUrl(meeting.link), soon = start - now <= REMIND_BEFORE_MIN * 60000;
-  return <div className={`meeting-summary ${soon ? 'soon' : ''} ${compact ? 'compact' : ''}`} aria-label="Meeting time">
-    <AnalogClock ts={start} size={compact ? 44 : 60} label={`Meets at ${describeMeeting(meeting, start)}`}/>
-    <div className="meeting-text">
-      <strong>{meeting.repeat === 'weekly' ? 'Meets ' : 'Next meeting '}{describeMeeting(meeting, start)}</strong>
-      <small>{untilText(start, now, meeting.duration)} · {meeting.duration} min{meeting.note ? ` · ${meeting.note}` : ''}</small>
-      <span className="meeting-actions">{link && <a className="button" href={link} target="_blank" rel="noreferrer"><Video size={13}/>Join</a>}
-        <button onClick={() => downloadIcs(item, meeting, start)}><CalendarPlus size={13}/>Add to calendar</button>
-        {canEdit && <button onClick={onEdit}><Clock size={13}/>Change</button>}</span>
-    </div>
+  const link = safeUrl(meeting.link), expanded = open ?? soon, when = describeMeeting(meeting, start);
+  const lines = <><strong>{meeting.repeat === 'weekly' ? 'Meets ' : 'Next meeting '}{when}</strong>
+    <small>{untilText(start, now, meeting.duration)} · {meeting.duration} min{meeting.note ? ` · ${meeting.note}` : ''}</small></>;
+  return <div className={`meeting-summary ${soon ? 'soon' : ''} ${compact ? 'compact' : ''} ${expanded ? 'open' : 'closed'}`} aria-label="Meeting time">
+    {!expanded
+      ? <button type="button" className="meeting-toggle" aria-expanded="false" aria-label={`Meeting: ${when}. Show details`} onClick={() => setOpen(true)}><Clock size={15}/><span className="meeting-text">{lines}</span><ChevronDown size={16}/></button>
+      : <>
+        <AnalogClock ts={start} size={compact ? 44 : 60} label={`Meets at ${when}`}/>
+        <div className="meeting-text">{lines}
+          <span className="meeting-actions">{link && <a className="button" href={link} target="_blank" rel="noreferrer"><Video size={13}/>Join</a>}
+            <button onClick={() => downloadIcs(item, meeting, start)}><CalendarPlus size={13}/>Add to calendar</button>
+            {canEdit && <button onClick={onEdit}><Clock size={13}/>Change</button>}</span>
+        </div>
+        <button type="button" className="icon-button meeting-collapse" aria-expanded="true" aria-label="Hide meeting details" onClick={() => setOpen(false)}><ChevronUp size={16}/></button>
+      </>}
   </div>;
 }
 

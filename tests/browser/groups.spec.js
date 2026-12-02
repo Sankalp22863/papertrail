@@ -392,8 +392,16 @@ test('a group meeting time shows a clock; admins change it in a pop-up',async({p
  const summary=page.getByLabel('Meeting time').first();
  await expect(summary).toContainText('Next meeting Thu, Jan 10');
  await expect(summary).toContainText('one paper each');
+ await expect(summary.getByRole('link',{name:'Join'})).toHaveCount(0);
+ await summary.getByRole('button',{name:/Show details/}).click();
+ await expect(summary.getByRole('img',{name:/Meets at/})).toBeVisible();
  await expect(summary.getByRole('link',{name:'Join'})).toHaveAttribute('href','https://meet.example/club');
  await expect(page.getByRole('tab',{name:/Memory club/})).toContainText('Thu, Jan 10');
+ await page.screenshot({path:'test-results/meeting-open.png'});
+ await summary.getByRole('button',{name:'Hide meeting details'}).click();
+ await expect(summary.getByRole('link',{name:'Join'})).toHaveCount(0);
+ await page.screenshot({path:'test-results/meeting-closed.png'});
+ await summary.getByRole('button',{name:/Show details/}).click();
  await summary.getByRole('button',{name:'Change'}).click();
  const editor=page.getByRole('dialog',{name:'Meeting time for Memory club'});
  await editor.getByText('Every week',{exact:true}).click();
@@ -485,4 +493,32 @@ test('By person | All papers is always there; the default depends on the number 
  await page.getByRole('tab',{name:'By person'}).click();
  await expect(page.locator('.deck-card').first()).toBeVisible();
  await expect(page.locator('.shared-grid')).toHaveCount(0);
+});
+test('Group info sets my default view; above 25 papers it is always by person',async({page})=>{
+ await mock(page,[]);
+ await page.goto('/');
+ await page.getByRole('button',{name:'Groups',exact:true}).click();
+ await expect(page.getByRole('tab',{name:'All papers'})).toHaveAttribute('aria-selected','true');
+ await page.getByRole('button',{name:'Group info',exact:true}).click();
+ const info=page.getByRole('dialog',{name:'Memory club'});
+ await expect(info.getByRole('radio',{name:'Automatic'})).toBeChecked();
+ await info.getByText('By person',{exact:true}).click();
+ await expect(info).toContainText('One deck per person, whatever the number of papers.');
+ await page.screenshot({path:'test-results/view-pref.png'});
+ await info.getByRole('button',{name:'Done'}).click();
+ await expect(page.getByRole('tab',{name:'By person'})).toHaveAttribute('aria-selected','true');
+ await expect(page.locator('.deck-card').first()).toBeVisible();
+ // Remembered after a reload.
+ await page.reload();
+ await page.getByRole('button',{name:'Groups',exact:true}).click();
+ await expect(page.locator('.deck-card').first()).toBeVisible();
+});
+test('above 25 shared papers only the by-person view is offered',async({page})=>{
+ await mock(page,[],[],{extraTiles:25});
+ await page.addInitScript(()=>localStorage.setItem('papertrail-group-view-11111111-1111-4111-8111-111111111111-g1','all'));
+ await page.goto('/');
+ await page.getByRole('button',{name:'Groups',exact:true}).click();
+ await expect(page.getByText('More than 25 papers: shown by person.')).toBeVisible();
+ await expect(page.getByRole('tab',{name:'All papers'})).toHaveCount(0);
+ await expect(page.locator('.deck-card').first()).toBeVisible();
 });
